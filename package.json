@@ -1,6 +1,6 @@
 {
   "name": "safeship-mcp",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Local static-analysis MCP server that audits Next.js, Supabase, FastAPI and .env hygiene before you ship.",
   "type": "module",
   "bin": {
@@ -9,7 +9,8 @@
   "main": "./dist/index.js",
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=20"
@@ -18,7 +19,8 @@
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test tests/run-tests.ts",
     "qa": "node scripts/qa-check.mjs",
-    "git-check": "node scripts/git-check.mjs"
+    "git-check": "node scripts/git-check.mjs",
+    "prepublishOnly": "npm run build"
   },
   "keywords": [
     "mcp",
@@ -37,7 +39,12 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@babel/types": "^8.1.6",
     "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Shiroe28/safeship-mcp.git"
   }
 }

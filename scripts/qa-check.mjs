@@ -35,7 +35,7 @@ const smoke = await new Promise(resolve => {
   child.stdout.on('data', d => {
     out += d;
     const lines = out.split('\n').filter(Boolean);
-    if (lines.length >= 3) { clearTimeout(timer); child.stdin.end(); child.kill(); resolve({ out, err }); }
+    if (lines.length >= 4) { clearTimeout(timer); child.stdin.end(); child.kill(); resolve({ out, err }); }
   });
   child.stderr.on('data', d => { err += d; });
   child.on('exit', () => { clearTimeout(timer); resolve({ out, err }); });
@@ -44,6 +44,7 @@ const smoke = await new Promise(resolve => {
   send({ jsonrpc: '2.0', method: 'notifications/initialized' });
   send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
   send({ jsonrpc: '2.0', id: 3, method: 'prompts/list' });
+  send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'audit_project', arguments: { path: join(process.cwd(), 'tests', 'fixtures', 'vulnerable') } } });
 });
 let msgs = [];
 try { msgs = smoke.out.split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { msgs = null; }
@@ -52,6 +53,8 @@ const tools = msgs?.find(m => m.id === 2)?.result?.tools?.map(t => t.name) ?? []
 check('server lists audit_project tool', tools.includes('audit_project'), tools.join(','));
 const prompts = msgs?.find(m => m.id === 3)?.result?.prompts?.map(p => p.name) ?? [];
 check('server lists prompts', prompts.length > 0, prompts.join(','));
+const callText = msgs?.find(m => m.id === 4)?.result?.content?.[0]?.text ?? '';
+check('tools/call audit_project returns a BLOCK DEPLOY report on the vulnerable fixture', /BLOCK DEPLOY/.test(callText), callText.split('\n')[1] ?? 'no response');
 
 // 5. Fixture tests.
 if (existsSync('tests/run-tests.ts')) {

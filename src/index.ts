@@ -6,7 +6,7 @@ import { runAudit } from './audit.js';
 import { formatReport } from './formatter.js';
 import { ALL_RULES } from './rules/index.js';
 
-const VERSION = '0.1.0';
+const VERSION = '1.0.0';
 const severity = z.enum(['critical', 'high', 'medium', 'low']);
 
 function createServer(): McpServer {
