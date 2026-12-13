@@ -1,0 +1,84 @@
+import { lineAt, type Finding, type Rule } from '../types.js';
+import { balancedParens, isPython, stripComments } from './util.js';
+
+const corsWildcard: Rule = {
+  id: 'fastapi/cors-wildcard-credentials',
+  severity: 'high',
+  description: 'CORSMiddleware with allow_origins=["*"] (or a match-all regex) together with allow_credentials=True.',
+  run(ctx) {
+    const out: Finding[] = [];
+    for (const f of ctx.files) {
+      if (!isPython(f.path)) continue;
+      const text = stripComments(f.content, 'py');
+      for (const m of text.matchAll(/add_middleware\s*\(/g)) {
+        const call = balancedParens(text, m.index + m[0].length - 1);
+        if (!/\bCORSMiddleware\b/.test(call)) continue;
+        const wildcard = /allow_origins\s*=\s*\[\s*["']\*["']\s*\]/.test(call) || /allow_origin_regex\s*=\s*r?["']\.\*["']/.test(call);
+        const creds = /allow_credentials\s*=\s*True\b/.test(call);
+        if (wildcard && creds) {
+          out.push({
+            ruleId: 'fastapi/cors-wildcard-credentials', severity: 'high', file: f.path, line: lineAt(text, m.index),
+            message: 'Any origin may send credentialed requests (cookies/auth headers) to this API.',
+            fix: 'List explicit origins, e.g. allow_origins=["https://app.example.com"], or set allow_credentials=False.',
+          });
+        }
+      }
+    }
+    return out;
+  },
+};
+
+const shellTrue: Rule = {
+  id: 'python/shell-injection',
+  severity: 'high',
+  description: 'subprocess / os.system calls with shell=True or string commands.',
+  run(ctx) {
+    const out: Finding[] = [];
+    for (const f of ctx.files) {
+      if (!isPython(f.path)) continue;
+      const text = stripComments(f.content, 'py');
+      for (const m of text.matchAll(/\bsubprocess\.(?:run|call|check_call|check_output|Popen)\s*\(/g)) {
+        const call = balancedParens(text, m.index + m[0].length - 1);
+        if (/\bshell\s*=\s*True\b/.test(call)) {
+          out.push({
+            ruleId: 'python/shell-injection', severity: 'high', file: f.path, line: lineAt(text, m.index),
+            message: 'shell=True passes the command through /bin/sh; any user input becomes command injection.',
+            fix: 'Pass an argument list with shell=False, e.g. subprocess.run(["ls", path], check=True).',
+          });
+        }
+      }
+      for (const m of text.matchAll(/\bos\.(?:system|popen)\s*\(/g)) {
+        out.push({
+          ruleId: 'python/shell-injection', severity: 'high', file: f.path, line: lineAt(text, m.index),
+          message: 'os.system/os.popen runs through the shell.',
+          fix: 'Use subprocess.run([...], shell=False) with an argument list.',
+        });
+      }
+    }
+    return out;
+  },
+};
+
+const evalExec: Rule = {
+  id: 'python/eval-exec',
+  severity: 'high',
+  description: 'eval()/exec() calls that can execute attacker-controlled code.',
+  run(ctx) {
+    const out: Finding[] = [];
+    for (const f of ctx.files) {
+      if (!isPython(f.path)) continue;
+      const text = stripComments(f.content, 'py').replace(/("""|''')[\s\S]*?\1/g, s => s.replace(/[^\n]/g, ' '));
+      for (const m of text.matchAll(/(?<![\w.])(eval|exec)\s*\(/g)) {
+        if (/^\s*\(\s*["'][^"']*["']\s*\)/.test(text.slice(m.index + m[1]!.length))) continue; // literal-only argument
+        out.push({
+          ruleId: 'python/eval-exec', severity: 'high', file: f.path, line: lineAt(text, m.index),
+          message: `${m[1]}() executes arbitrary Python.`,
+          fix: 'Use ast.literal_eval for data, json.loads for JSON, or an explicit dispatch table.',
+        });
+      }
+    }
+    return out;
+  },
+};
+
+export const fastapiRules: Rule[] = [corsWildcard, shellTrue, evalExec];
