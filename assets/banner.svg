@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-label="safeship-mcp: catch security mistakes before you deploy">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="1" stop-color="#13233f"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34d399"/>
+      <stop offset="1" stop-color="#059669"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity="0.04"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="320" rx="20" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="20" fill="url(#grid)"/>
+  <!-- waves -->
+  <path d="M0 262 C 200 232, 400 292, 600 262 S 1000 232, 1200 262 V320 H0Z" fill="#1d4ed8" fill-opacity="0.18"/>
+  <path d="M0 284 C 220 258, 420 310, 640 284 S 1020 258, 1200 284 V320 H0Z" fill="#1d4ed8" fill-opacity="0.22"/>
+  <!-- shield -->
+  <g transform="translate(110 58)">
+    <path d="M90 0 L176 32 V98 C176 152 138 190 90 208 C42 190 4 152 4 98 V32 Z" fill="url(#shield)"/>
+    <path d="M90 16 L162 43 V98 C162 144 131 176 90 192 C49 176 18 144 18 98 V43 Z" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2"/>
+    <path d="M52 104 L80 132 L132 78" fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="340" y="140" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="68" font-weight="800" fill="#f8fafc">safeship<tspan fill="#34d399">-mcp</tspan></text>
+  <text x="342" y="188" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="26" fill="#cbd5e1">Catch security mistakes before you deploy.</text>
+  <g font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="16" font-weight="600">
+    <rect x="342" y="212" width="96" height="30" rx="15" fill="#0f172a" stroke="#334155"/>
+    <text x="390" y="232" text-anchor="middle" fill="#e2e8f0">Next.js</text>
+    <rect x="448" y="212" width="104" height="30" rx="15" fill="#0f172a" stroke="#334155"/>
+    <text x="500" y="232" text-anchor="middle" fill="#e2e8f0">Supabase</text>
+    <rect x="562" y="212" width="98" height="30" rx="15" fill="#0f172a" stroke="#334155"/>
+    <text x="611" y="232" text-anchor="middle" fill="#e2e8f0">FastAPI</text>
+    <rect x="670" y="212" width="66" height="30" rx="15" fill="#0f172a" stroke="#334155"/>
+    <text x="703" y="232" text-anchor="middle" fill="#e2e8f0">.env</text>
+    <rect x="746" y="212" width="168" height="30" rx="15" fill="#052e1f" stroke="#059669"/>
+    <text x="830" y="232" text-anchor="middle" fill="#6ee7b7">100% local</text>
+  </g>
+</svg>
