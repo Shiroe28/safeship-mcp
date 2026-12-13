@@ -133,7 +133,7 @@ npm run git-check   # branch, remote and commit trailer checks
 
 Diagnostics are written to stderr; stdout is reserved for JSON-RPC.
 
-Work is done on `feat/*` branches and merged by pull request into `dev`, then promoted to `staging` and `main`.
+Work is done on `feat/*` branches and merged by pull request into `dev`, then released to `main` by pull request.
 
 ## Limitations
 
