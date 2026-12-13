@@ -3,8 +3,6 @@
     <source media="(prefers-reduced-motion: reduce)" srcset="assets/banner.svg">
     <img src="assets/promo.webp" alt="SafeShip flags missing row-level security in a Supabase migration and passes the audit after the fix." width="100%">
   </picture>
-  <br>
-  <a href="https://github.com/Shiroe28/safeship-mcp/releases/download/v1.0.0/SafeShip-Promo.mp4">Download the 15-second demo with sound (MP4, 11 MB)</a>
 </p>
 
 <p align="center">
