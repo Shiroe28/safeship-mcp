@@ -1,0 +1,95 @@
+import { lineAt, type Finding, type Rule } from '../types.js';
+import { isCode, stripComments } from './util.js';
+
+const IDENT = String.raw`(?:"[^"]+"|[\w$]+)`;
+const TABLE_NAME = String.raw`(?:(${IDENT})\s*\.\s*)?(${IDENT})`;
+const CREATE_TABLE = new RegExp(String.raw`\bcreate\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?${TABLE_NAME}`, 'gi');
+const ENABLE_RLS = new RegExp(String.raw`\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?${TABLE_NAME}\s+enable\s+row\s+level\s+security`, 'gi');
+const DISABLE_RLS = new RegExp(String.raw`\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?${TABLE_NAME}\s+disable\s+row\s+level\s+security`, 'gi');
+const PERMISSIVE_POLICY = /\bcreate\s+policy\s+("[^"]+"|\w+)\s+on\s+([\w."]+)[\s\S]*?(?:using|with\s+check)\s*\(\s*true\s*\)[\s\S]*?;/gi;
+
+const norm = (s: string | undefined) => (s ?? '').replace(/"/g, '').toLowerCase();
+const isExposedSchema = (schema: string) => schema === '' || schema === 'public';
+
+const rlsMissing: Rule = {
+  id: 'supabase/rls-missing',
+  severity: 'critical',
+  description: 'Tables created in the public schema without ENABLE ROW LEVEL SECURITY in any migration.',
+  run(ctx) {
+    const sql = ctx.files.filter(f => f.path.endsWith('.sql')).map(f => ({ f, text: stripComments(f.content, 'sql') }));
+    const enabled = new Set<string>();
+    for (const { text } of sql) for (const m of text.matchAll(ENABLE_RLS)) enabled.add(norm(m[2]));
+    const out: Finding[] = [];
+    for (const { f, text } of sql) {
+      for (const m of text.matchAll(CREATE_TABLE)) {
+        const schema = norm(m[1]), table = norm(m[2]);
+        if (!isExposedSchema(schema) || enabled.has(table)) continue;
+        out.push({
+          ruleId: 'supabase/rls-missing', severity: 'critical', file: f.path, line: lineAt(text, m.index),
+          message: `Table "${table}" has no ENABLE ROW LEVEL SECURITY; the anon key can read and write every row via the REST API.`,
+          fix: `Add "alter table public.${table} enable row level security;" plus explicit policies.`,
+        });
+      }
+      for (const m of text.matchAll(DISABLE_RLS)) {
+        if (!isExposedSchema(norm(m[1]))) continue;
+        out.push({
+          ruleId: 'supabase/rls-missing', severity: 'critical', file: f.path, line: lineAt(text, m.index),
+          message: `RLS is explicitly disabled on "${norm(m[2])}".`,
+          fix: 'Keep RLS enabled and grant access through policies instead.',
+        });
+      }
+    }
+    return out;
+  },
+};
+
+const permissivePolicy: Rule = {
+  id: 'supabase/permissive-policy',
+  severity: 'high',
+  description: 'RLS policies that allow writes with USING (true) / WITH CHECK (true).',
+  run(ctx) {
+    const out: Finding[] = [];
+    for (const f of ctx.files) {
+      if (!f.path.endsWith('.sql')) continue;
+      const text = stripComments(f.content, 'sql');
+      for (const m of text.matchAll(PERMISSIVE_POLICY)) {
+        if (/\bfor\s+select\b/i.test(m[0]) || !/\bfor\s+(all|insert|update|delete)\b|\bwith\s+check\b/i.test(m[0])) continue;
+        out.push({
+          ruleId: 'supabase/permissive-policy', severity: 'high', file: f.path, line: lineAt(text, m.index),
+          message: `Policy ${m[1]} on ${m[2]} lets any role write any row (true).`,
+          fix: 'Scope the policy, e.g. using (auth.uid() = user_id) with check (auth.uid() = user_id), and restrict "to authenticated".',
+        });
+      }
+    }
+    return out;
+  },
+};
+
+const CLIENT_PATH = /(^|\/)(components|hooks|public|client|frontend|web\/src|src\/app\/.*\/page\.[jt]sx?$|app\/.*\/page\.[jt]sx?$|pages\/(?!api\/))/;
+
+const serviceRoleClient: Rule = {
+  id: 'supabase/service-role-client',
+  severity: 'critical',
+  description: 'Supabase service_role key used in client-side code (components, hooks, pages, "use client" files).',
+  run(ctx) {
+    const out: Finding[] = [];
+    for (const f of ctx.files) {
+      if (!isCode(f.path)) continue;
+      const text = stripComments(f.content, 'js');
+      const isClient = /^\s*(['"])use client\1/.test(text) || CLIENT_PATH.test(f.path);
+      if (!isClient) continue;
+      // "use client" files with process.env access are handled precisely by nextjs/client-secret-env.
+      for (const m of text.matchAll(/\b(?:SUPABASE_SERVICE_ROLE(?:_KEY)?|SERVICE_ROLE_KEY|service_role)\b/g)) {
+        out.push({
+          ruleId: 'supabase/service-role-client', severity: 'critical', file: f.path, line: lineAt(text, m.index),
+          message: 'service_role bypasses RLS and must never reach the browser.',
+          fix: 'Use the anon key with RLS in client code; move service_role usage to a server-only module (import "server-only").',
+        });
+        break;
+      }
+    }
+    return out;
+  },
+};
+
+export const supabaseRules: Rule[] = [rlsMissing, permissivePolicy, serviceRoleClient];

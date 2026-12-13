@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // @Git-Checker: deterministic branch / remote / co-author gate. Exit 1 = veto.
 // Usage: node scripts/git-check.mjs [--pre] [--push <branch>]
+// main policy: exactly one commit with an empty tree (keeps main the GitHub default while empty) until v1.0.0.
 import { execFileSync } from 'node:child_process';
 
 const REMOTE = 'https://github.com/Shiroe28/safeship-mcp.git';
 const TRAILER = 'Co-authored-by: Sam Richmond Go <148359120+sdca-sam-richmond-go@users.noreply.github.com>';
-const ALLOWED_PUSH = new Set(['dev', 'staging']);
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+const pushAllowed = b => b === 'dev' || b === 'staging' || /^feat\/[a-z0-9-]+$/.test(b);
 
 const args = process.argv.slice(2);
 const pre = args.includes('--pre');
@@ -29,9 +31,14 @@ check('origin remote', remote.ok && remote.out === REMOTE, remote.out);
 const branch = git('branch', '--show-current').out;
 check('current branch is not main', branch !== 'main' && branch !== '', branch);
 
-check('local main has zero commits', !git('rev-parse', '--verify', '--quiet', 'refs/heads/main').ok);
+const mainCount = git('rev-list', '--count', 'refs/heads/main');
+const mainTree = git('rev-parse', 'refs/heads/main^{tree}');
+check('local main is a single empty commit', mainCount.out === '1' && mainTree.out === EMPTY_TREE, `${mainCount.out} commit(s)`);
 const remoteMain = git('ls-remote', '--heads', 'origin', 'main');
-check('remote main has zero commits', remoteMain.ok && remoteMain.out === '', remoteMain.ok ? 'empty' : remoteMain.out);
+const localMain = git('rev-parse', 'refs/heads/main').out;
+check('remote main matches the empty main commit', remoteMain.ok && remoteMain.out.split(/\s/)[0] === localMain, remoteMain.out.slice(0, 12));
+const defBranch = git('ls-remote', '--symref', 'origin', 'HEAD');
+check('GitHub default branch is main', /ref: refs\/heads\/main\s+HEAD/.test(defBranch.out));
 
 if (!pre) {
   const msg = git('log', '-1', '--pretty=%B');
@@ -47,7 +54,7 @@ if (!pre) {
 }
 
 if (pushBranch !== null) {
-  check(`push target "${pushBranch}" is dev or staging`, ALLOWED_PUSH.has(pushBranch));
+  check(`push target "${pushBranch}" is dev, staging or feat/*`, pushAllowed(pushBranch));
   check('push target matches current branch', pushBranch === branch, `${pushBranch} vs ${branch}`);
 }
 

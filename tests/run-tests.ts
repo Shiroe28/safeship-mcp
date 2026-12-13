@@ -1,0 +1,94 @@
+// Fixture + false-positive tests. Run after `npm run build`: node --test tests/run-tests.ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { runAudit } from '../dist/audit.js';
+import { formatReport } from '../dist/formatter.js';
+import { parseIgnoreFile } from '../dist/scanner.js';
+
+type Finding = { ruleId: string; severity: string; file: string; line: number };
+
+const FIXTURES = join(import.meta.dirname, 'fixtures');
+const temps: string[] = [];
+
+/** Copies a fixture into a fresh git repo so git-tracking rules behave like a real project. */
+function stage(name: string, gitignore: string | null, extra: Record<string, string> = {}): string {
+  const dir = mkdtempSync(join(tmpdir(), `safeship-${name}-`));
+  temps.push(dir);
+  cpSync(join(FIXTURES, name), dir, { recursive: true });
+  if (gitignore !== null) writeFileSync(join(dir, '.gitignore'), gitignore);
+  for (const [p, c] of Object.entries(extra)) writeFileSync(join(dir, p), c);
+  execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['-c', 'core.autocrlf=false', 'add', '-A'], { cwd: dir, stdio: 'ignore' });
+  return dir;
+}
+
+const has = (fs: Finding[], ruleId: string, file: string) => fs.some(f => f.ruleId === ruleId && f.file === file);
+
+test.after(() => { for (const d of temps) rmSync(d, { recursive: true, force: true }); });
+
+test('vulnerable fixture: every planted issue is reported', async () => {
+  const r = await runAudit(stage('vulnerable', null));
+  const f = r.findings as Finding[];
+  const expect: [string, string][] = [
+    ['secrets/env-tracked', '.env'],
+    ['secrets/public-env-secret', '.env'],
+    ['secrets/env-example-drift', '.env.example'],
+    ['secrets/hardcoded-key', 'src/config.ts'],
+    ['supabase/rls-missing', 'supabase/migrations/001_init.sql'],
+    ['supabase/permissive-policy', 'supabase/migrations/001_init.sql'],
+    ['supabase/service-role-client', 'components/AdminPanel.tsx'],
+    ['fastapi/cors-wildcard-credentials', 'api/main.py'],
+    ['python/shell-injection', 'api/main.py'],
+    ['python/eval-exec', 'api/main.py'],
+  ];
+  for (const [rule, file] of expect) assert.ok(has(f, rule, file), `expected ${rule} in ${file}\n${formatReport(r, 100)}`);
+  const rls = f.filter(x => x.ruleId === 'supabase/rls-missing');
+  assert.equal(rls.length, 1, 'only profiles lacks RLS (notes enables it)');
+  assert.equal(rls[0]!.line, 1);
+});
+
+test('provider key formats are detected (generated at runtime, never committed)', async () => {
+  const aws = 'AKIA' + 'Q7ZK3M9X2B4N6P8R';
+  const gh = 'ghp' + '_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8';
+  const pem = '-----BEGIN ' + 'PRIVATE KEY-----';
+  const dir = stage('clean', '.env\n', { 'keys.ts': `export const a = "${aws}";\nexport const b = "${gh}";\nconst k = \`${pem}\`;\n` });
+  const f = (await runAudit(dir)).findings.filter(x => x.file === 'keys.ts');
+  assert.deepEqual(f.map(x => x.line).sort(), [1, 2, 3]);
+  assert.ok(f.every(x => x.severity === 'critical'));
+});
+
+test('clean fixture: zero false positives, inline and .safeshipignore overrides work', async () => {
+  const r = await runAudit(stage('clean', '.env\n'));
+  assert.equal(r.findings.length, 0, formatReport(r, 100));
+  assert.ok(r.suppressed >= 2, `inline ignores should be counted, got ${r.suppressed}`);
+  assert.ok(!r.findings.some(x => x.file.startsWith('legacy/')));
+});
+
+test('untracked .env is not reported when gitignored', async () => {
+  const r = await runAudit(stage('vulnerable', '.env\n'));
+  assert.ok(!r.findings.some(x => x.ruleId === 'secrets/env-tracked'));
+});
+
+test('.safeshipignore parses globs and rule toggles', () => {
+  const cfg = parseIgnoreFile('# c\nlegacy/\nrule:python/eval-exec\n*.gen.ts  # generated\n');
+  assert.ok(cfg.rules.has('python/eval-exec'));
+  assert.ok(cfg.paths.includes('legacy/**'));
+  assert.ok(cfg.paths.includes('**/*.gen.ts'));
+});
+
+test('rule:<id> in .safeshipignore disables a rule project-wide', async () => {
+  const dir = stage('vulnerable', null, { '.safeshipignore': 'rule:python/eval-exec\n' });
+  const r = await runAudit(dir);
+  assert.ok(!r.findings.some(x => x.ruleId === 'python/eval-exec'));
+});
+
+test('report stays within the ~800 token budget', async () => {
+  const r = await runAudit(stage('vulnerable', null));
+  const text = formatReport(r, 100);
+  assert.ok(text.length <= 3400, `report is ${text.length} chars`);
+  assert.match(text, /BLOCK DEPLOY/);
+});
