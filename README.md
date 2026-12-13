@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img alt="Node >= 20" src="https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white">
+  <img alt="Node 20+" src="https://img.shields.io/badge/node-20%2B-339933?logo=node.js&logoColor=white">
   <img alt="MCP v2" src="https://img.shields.io/badge/MCP-v2%20stdio-6E56CF">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white">
   <img alt="14 rules" src="https://img.shields.io/badge/rules-14-059669">
