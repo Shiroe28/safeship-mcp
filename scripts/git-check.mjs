@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // @Git-Checker: deterministic branch / remote / co-author gate. Exit 1 = veto.
 // Usage: node scripts/git-check.mjs [--pre] [--push <branch>]
-// main policy: exactly one commit with an empty tree (keeps main the GitHub default while empty) until v1.0.0.
+// main policy: before tag v1.0.0, exactly one empty-tree commit (keeps main the GitHub default while empty);
+// after it, main only advances through PR merge commits. Direct commits/pushes to main are always vetoed.
 import { execFileSync } from 'node:child_process';
 
 const REMOTE = 'https://github.com/Shiroe28/safeship-mcp.git';
@@ -31,12 +32,22 @@ check('origin remote', remote.ok && remote.out === REMOTE, remote.out);
 const branch = git('branch', '--show-current').out;
 check('current branch is not main', branch !== 'main' && branch !== '', branch);
 
-const mainCount = git('rev-list', '--count', 'refs/heads/main');
-const mainTree = git('rev-parse', 'refs/heads/main^{tree}');
-check('local main is a single empty commit', mainCount.out === '1' && mainTree.out === EMPTY_TREE, `${mainCount.out} commit(s)`);
 const remoteMain = git('ls-remote', '--heads', 'origin', 'main');
-const localMain = git('rev-parse', 'refs/heads/main').out;
-check('remote main matches the empty main commit', remoteMain.ok && remoteMain.out.split(/\s/)[0] === localMain, remoteMain.out.slice(0, 12));
+const remoteMainSha = remoteMain.ok ? remoteMain.out.split(/\s/)[0] : '';
+const released = git('ls-remote', '--tags', 'origin', 'refs/tags/v1.0.0').out !== '';
+if (!released) {
+  // Pre-release: main is exactly one empty-tree commit, locally and on GitHub.
+  const mainCount = git('rev-list', '--count', 'refs/heads/main');
+  const mainTree = git('rev-parse', 'refs/heads/main^{tree}');
+  check('local main is a single empty commit', mainCount.out === '1' && mainTree.out === EMPTY_TREE, `${mainCount.out} commit(s)`);
+  check('remote main matches the empty main commit', remoteMainSha !== '' && remoteMainSha === git('rev-parse', 'refs/heads/main').out, remoteMainSha.slice(0, 12));
+} else {
+  // Post-release: main only advances through PR merge commits that carry the trailer.
+  git('fetch', '--quiet', 'origin', 'main');
+  const parents = git('rev-list', '--parents', '-n', '1', 'FETCH_HEAD').out.split(' ').length - 1;
+  check('origin/main head is a PR merge commit', parents >= 2, `${parents} parent(s)`);
+  check('origin/main head has co-author trailer', git('log', '-1', '--pretty=%B', 'FETCH_HEAD').out.includes(TRAILER));
+}
 const defBranch = git('ls-remote', '--symref', 'origin', 'HEAD');
 check('GitHub default branch is main', /ref: refs\/heads\/main\s+HEAD/.test(defBranch.out));
 
