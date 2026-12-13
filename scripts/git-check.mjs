@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 const REMOTE = 'https://github.com/Shiroe28/safeship-mcp.git';
 const TRAILER = 'Co-authored-by: Sam Richmond Go <148359120+sdca-sam-richmond-go@users.noreply.github.com>';
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
-const pushAllowed = b => b === 'dev' || b === 'staging' || /^feat\/[a-z0-9-]+$/.test(b);
+const pushAllowed = b => b === 'dev' || /^feat\/[a-z0-9-]+$/.test(b);
 
 const args = process.argv.slice(2);
 const pre = args.includes('--pre');
@@ -65,7 +65,7 @@ if (!pre) {
 }
 
 if (pushBranch !== null) {
-  check(`push target "${pushBranch}" is dev, staging or feat/*`, pushAllowed(pushBranch));
+  check(`push target "${pushBranch}" is dev or feat/*`, pushAllowed(pushBranch));
   check('push target matches current branch', pushBranch === branch, `${pushBranch} vs ${branch}`);
 }
 
