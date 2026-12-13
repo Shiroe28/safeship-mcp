@@ -44,6 +44,10 @@ test('vulnerable fixture: every planted issue is reported', async () => {
     ['fastapi/cors-wildcard-credentials', 'api/main.py'],
     ['python/shell-injection', 'api/main.py'],
     ['python/eval-exec', 'api/main.py'],
+    ['nextjs/client-secret-env', 'app/dashboard/Billing.tsx'],
+    ['nextjs/unauthenticated-route', 'app/api/posts/route.ts'],
+    ['nextjs/unauthenticated-server-action', 'app/actions.ts'],
+    ['nextjs/dangerous-html', 'components/Comment.tsx'],
   ];
   for (const [rule, file] of expect) assert.ok(has(f, rule, file), `expected ${rule} in ${file}\n${formatReport(r, 100)}`);
   const rls = f.filter(x => x.ruleId === 'supabase/rls-missing');
@@ -91,4 +95,20 @@ test('report stays within the ~800 token budget', async () => {
   const text = formatReport(r, 100);
   assert.ok(text.length <= 3400, `report is ${text.length} chars`);
   assert.match(text, /BLOCK DEPLOY/);
+});
+
+test('Next.js AST rules: precise lines, only mutating handlers flagged', async () => {
+  const f = (await runAudit(stage('vulnerable', null))).findings as Finding[];
+  const routes = f.filter(x => x.ruleId === 'nextjs/unauthenticated-route').map(x => x.line).sort((a, b) => a - b);
+  assert.deepEqual(routes, [7, 13], 'POST and DELETE flagged, GET not');
+  const env = f.find(x => x.ruleId === 'nextjs/client-secret-env');
+  assert.equal(env?.severity, 'critical');
+  assert.equal(env?.line, 5);
+  assert.ok(!f.some(x => x.ruleId === 'supabase/service-role-client' && x.file === 'app/dashboard/Billing.tsx'), 'no duplicate finding for the same env access');
+  assert.equal(f.find(x => x.ruleId === 'nextjs/unauthenticated-server-action')?.severity, 'high');
+});
+
+test('Next.js rules tolerate unparseable files', async () => {
+  const dir = stage('clean', '.env\n', { 'broken.tsx': '"use client"\nexport default function ( {{{ process.env.SECRET_TOKEN' });
+  await assert.doesNotReject(runAudit(dir));
 });

@@ -76,10 +76,11 @@ const serviceRoleClient: Rule = {
     for (const f of ctx.files) {
       if (!isCode(f.path)) continue;
       const text = stripComments(f.content, 'js');
-      const isClient = /^\s*(['"])use client\1/.test(text) || CLIENT_PATH.test(f.path);
-      if (!isClient) continue;
-      // "use client" files with process.env access are handled precisely by nextjs/client-secret-env.
+      const useClient = /^\s*(['"])use client\1/.test(text);
+      if (!useClient && !CLIENT_PATH.test(f.path)) continue;
       for (const m of text.matchAll(/\b(?:SUPABASE_SERVICE_ROLE(?:_KEY)?|SERVICE_ROLE_KEY|service_role)\b/g)) {
+        // process.env access inside "use client" files is reported by nextjs/client-secret-env.
+        if (useClient && /process\.env\.$/.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
         out.push({
           ruleId: 'supabase/service-role-client', severity: 'critical', file: f.path, line: lineAt(text, m.index),
           message: 'service_role bypasses RLS and must never reach the browser.',
