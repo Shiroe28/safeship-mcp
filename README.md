@@ -17,7 +17,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that au
 
 - **Local and read-only.** No network access, no telemetry; source code never leaves the machine.
 - **No build required.** Regex rules handle SQL, Python and env files; Babel AST rules handle JavaScript and TypeScript.
-- **Compact output.** Reports stay under ~800 tokens, are ordered by severity, and include a fix for every finding.
+- **Compact output.** Reports stay under ~800 tokens unless you ask for more with `maxFindings`. They are ordered by severity, and include a fix for every finding.
 
 ## Installation
 
@@ -69,7 +69,7 @@ Ask your assistant to audit the project, for example *"Audit this project with s
 | --- | --- | --- |
 | `path` | Server working directory | Absolute path to the project root |
 | `minSeverity` | `low` | Lowest severity reported: `critical`, `high`, `medium`, `low` |
-| `maxFindings` | `25` | Maximum findings listed (1–100) |
+| `maxFindings` | Up to `25` that fit in ~800 tokens | Maximum findings listed (1–100). When set, only this number limits the report |
 
 Example report:
 

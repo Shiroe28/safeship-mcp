@@ -107,7 +107,7 @@ test('rule:<id> in .safeshipignore disables a rule project-wide', async () => {
 
 test('report stays within the ~800 token budget', async () => {
   const r = await runAudit(stage('vulnerable', null));
-  const text = formatReport(r, 100);
+  const text = formatReport(r);
   assert.ok(text.length <= 3400, `report is ${text.length} chars`);
   assert.match(text, /BLOCK DEPLOY/);
 });
@@ -262,4 +262,13 @@ test('the report names files that are too large to scan', async () => {
   const many = await audit({ '1.sql': big, '2.sql': big, '3.sql': big, '4.sql': big });
   assert.match(formatReport(many), /1\.sql, 2\.sql, 3\.sql and 1 more$/m);
   assert.doesNotMatch(formatReport(await audit({ 'b.sql': 'select 1;\n' })), /Not scanned/);
+});
+
+test('maxFindings lists as many findings as asked for', () => {
+  const finding = (i: number) => ({ ruleId: 'x/y', severity: 'high' as const, file: `f${i}.ts`, line: 1, message: 'm'.repeat(120), fix: 'f'.repeat(80) });
+  const r = { root: '', filesScanned: 1, findings: Array.from({ length: 100 }, (_, i) => finding(i)), suppressed: 0, tooLarge: [], durationMs: 1 };
+  const shown = (max?: number) => formatReport(r, max).match(/^- \[/gm)!.length;
+  assert.equal(shown(100), 100);
+  assert.equal(shown(5), 5);
+  assert.ok(shown() < 25, 'the default stays compact');
 });
