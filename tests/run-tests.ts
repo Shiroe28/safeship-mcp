@@ -221,3 +221,9 @@ test('proxy.ts counts as middleware, but only next to the app folder', async () 
   assert.equal(await severity({ 'src/proxy.ts': proxy }), 'medium');
   assert.equal(await severity({ 'src/lib/proxy.ts': proxy }), 'high');
 });
+
+test('GitLab tokens are found', async () => {
+  const token = 'glpat' + '-' + SECRET.slice(0, 20);
+  const r = await audit({ 'a.ts': `const remote = "${token}";\nconst name = "glpat-short";\n` });
+  assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.ts:1']);
+});
