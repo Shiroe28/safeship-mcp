@@ -174,3 +174,8 @@ test('a CORS wildcard is found among other origins', async () => {
   const r = await audit({ 'a.py': cors('["https://a.com", "*"]') + cors('("*",)') + cors('["https://a.com"]') + cors('["https://*.a.com"]') });
   assert.deepEqual(found(r, 'fastapi/cors-wildcard-credentials'), ['a.py:1', 'a.py:2']);
 });
+
+test('asyncio shell commands are found', async () => {
+  const r = await audit({ 'a.py': 'await asyncio.create_subprocess_shell(cmd)\nawait asyncio.create_subprocess_exec("ls", path)\n' });
+  assert.deepEqual(found(r, 'python/shell-injection'), ['a.py:1']);
+});
