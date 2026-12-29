@@ -96,6 +96,7 @@ The verdict is `BLOCK DEPLOY` when any critical or high finding exists, `REVIEW`
 | `nextjs/unauthenticated-server-action` | High / Medium | `"use server"` actions without an auth check |
 | `nextjs/dangerous-html` | High | `dangerouslySetInnerHTML` with unsanitized dynamic content |
 | `javascript/eval` | High | `eval()` / `new Function()` on text that is not fixed |
+| `javascript/shell-injection` | High | `exec()` / `execSync()` with values pasted into the command |
 | `supabase/rls-missing` | Critical | Public tables without row level security, or RLS disabled |
 | `supabase/permissive-policy` | High | Write policies using `USING (true)` / `WITH CHECK (true)` |
 | `supabase/service-role-client` | Critical | `service_role` referenced in client-side code |
