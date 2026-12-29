@@ -140,7 +140,7 @@ Work is done on `feat/*` branches and merged by pull request into `dev`, then re
 
 ## Limitations
 
-safeship uses static heuristics and does not replace a security review. Auth detection recognizes common calls such as `auth()`, `getUser()` and `verify*()`. A route protected only by a custom helper or by `middleware.ts` may need an inline suppression.
+safeship uses static heuristics and does not replace a security review. Auth detection recognizes common calls such as `auth()`, `getUser()` and `verify*()`. A route protected only by a custom helper or by `middleware.ts` (`proxy.ts` since Next.js 16) may need an inline suppression.
 
 ## License
 
