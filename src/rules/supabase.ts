@@ -14,6 +14,20 @@ const norm = (s: string | undefined) => (s ?? '').replace(/"/g, '').toLowerCase(
 const tableKey = (m: RegExpMatchArray) => `${norm(m[1]) || 'public'}.${norm(m[2])}`;
 const isExposedSchema = (schema: string) => schema === '' || schema === 'public';
 
+interface Statement { table: string; path: string; index: number }
+
+/** Whether `a` surely runs after `b` on the same table: later in one file, or in a later numbered migration next to it. */
+function runsAfter(a: Statement, b: Statement): boolean {
+  if (a.table !== b.table) return false;
+  if (a.path === b.path) return a.index > b.index;
+  const split = (path: string) => [path.slice(0, path.lastIndexOf('/') + 1), path.slice(path.lastIndexOf('/') + 1)] as const;
+  const [dirA, nameA] = split(a.path), [dirB, nameB] = split(b.path);
+  // Files that undo a migration do not run on the way up.
+  if (dirA !== dirB || [nameA, nameB].some(n => !/^\d/.test(n) || /[._-](down|undo|revert|rollback)\b/i.test(n))) return false;
+  const [numberA, numberB] = [nameA, nameB].map(n => BigInt(/^\d+/.exec(n)![0]));
+  return numberA! > numberB!;
+}
+
 const rlsMissing: Rule = {
   id: 'supabase/rls-missing',
   severity: 'critical',
@@ -21,7 +35,13 @@ const rlsMissing: Rule = {
   run(ctx) {
     const sql = ctx.files.filter(f => f.path.endsWith('.sql')).map(f => ({ f, text: stripComments(f.content, 'sql') }));
     const enabled = new Set<string>();
-    for (const { text } of sql) for (const m of text.matchAll(ENABLE_RLS)) enabled.add(tableKey(m));
+    const enables: Statement[] = [];
+    for (const { f, text } of sql) {
+      for (const m of text.matchAll(ENABLE_RLS)) {
+        enabled.add(tableKey(m));
+        enables.push({ table: tableKey(m), path: f.path, index: m.index });
+      }
+    }
     const out: Finding[] = [];
     for (const { f, text } of sql) {
       for (const m of text.matchAll(CREATE_TABLE)) {
@@ -35,6 +55,8 @@ const rlsMissing: Rule = {
       }
       for (const m of text.matchAll(DISABLE_RLS)) {
         if (!isExposedSchema(norm(m[1]))) continue;
+        const here = { table: tableKey(m), path: f.path, index: m.index };
+        if (enables.some(e => runsAfter(e, here))) continue;
         out.push({
           ruleId: 'supabase/rls-missing', severity: 'critical', file: f.path, line: lineAt(text, m.index),
           message: `RLS is explicitly disabled on "${norm(m[2])}".`,

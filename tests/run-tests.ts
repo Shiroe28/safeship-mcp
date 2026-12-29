@@ -227,3 +227,16 @@ test('GitLab tokens are found', async () => {
   const r = await audit({ 'a.ts': `const remote = "${token}";\nconst name = "glpat-short";\n` });
   assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.ts:1']);
 });
+
+test('RLS that is turned on again later is fine', async () => {
+  const off = 'alter table t disable row level security;\n';
+  const on = 'alter table t enable row level security;\n';
+  const rls = async (files: Record<string, string>) => found(await audit(files), 'supabase/rls-missing');
+  assert.deepEqual(await rls({ '1.sql': off, '2.sql': on }), []);
+  assert.deepEqual(await rls({ 'a.sql': off + on }), []);
+  assert.deepEqual(await rls({ '9.sql': off, '10.sql': on }), []);
+  assert.deepEqual(await rls({ 'a.sql': on + off }), ['a.sql:2']);
+  assert.deepEqual(await rls({ '1.sql': on, '2.sql': off }), ['2.sql:1']);
+  assert.deepEqual(await rls({ '1.sql': off, '2.down.sql': on }), ['1.sql:1']);
+  assert.deepEqual(await rls({ 'a.sql': off, 'b.sql': on }), ['a.sql:1'], 'the order of these is unknown');
+});
