@@ -22,7 +22,7 @@ function parseFile(file: SourceFile, cache: AstCache): t.File | null {
     ast = parse(file.content, {
       sourceType: 'module',
       errorRecovery: true,
-      plugins: file.path.endsWith('.ts') || file.path.endsWith('.mts') ? ['typescript'] : ['typescript', 'jsx'],
+      plugins: /\.[cm]?ts$/.test(file.path) ? ['typescript'] : ['typescript', 'jsx'],
     }) as unknown as t.File;
   } catch {
     try {

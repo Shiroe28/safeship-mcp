@@ -2,9 +2,9 @@ import type { SourceFile } from '../types.js';
 
 export const isEnvFile = (p: string) => /(^|\/)(\.env(\.[\w.-]+)?|[\w.-]+\.env)$/.test(p);
 export const isEnvTemplate = (p: string) => /\.(example|sample|template|dist|defaults)$/.test(p);
-export const isCode = (p: string) => /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(p);
+export const isCode = (p: string) => /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(p);
 export const isPython = (p: string) => p.endsWith('.py');
-export const isTestPath = (p: string) => /(^|\/)(tests?|__tests__|__mocks__|fixtures|e2e)\/|\.(test|spec)\.[jt]sx?$|(^|\/)test_[\w]+\.py$/.test(p);
+export const isTestPath = (p: string) => /(^|\/)(tests?|__tests__|__mocks__|fixtures|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[\w]+\.py$/.test(p);
 
 /** Parses KEY=VALUE pairs from a dotenv file. */
 export function parseEnv(file: SourceFile): { key: string; value: string; line: number }[] {

@@ -9,7 +9,7 @@ export const DEFAULT_IGNORES = [
   '**/.venv/**', '**/venv/**', '**/__pycache__/**', '**/.turbo/**', '**/coverage/**', '**/out/**',
 ];
 
-const PATTERNS = ['**/*.{ts,tsx,js,jsx,mjs,cjs,py,sql}', '**/.env', '**/.env.*', '**/*.env'];
+const PATTERNS = ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,py,sql}', '**/.env', '**/.env.*', '**/*.env'];
 const MAX_FILE_BYTES = 1_000_000;
 
 export interface IgnoreConfig {

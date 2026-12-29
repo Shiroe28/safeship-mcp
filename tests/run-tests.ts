@@ -190,3 +190,10 @@ test('subprocess is recognized under imported names', async () => {
   });
   assert.deepEqual(found(r, 'python/shell-injection'), ['a.py:2', 'a.py:3', 'b.py:2', 'c.py:4']);
 });
+
+test('.mts and .cts files are scanned', async () => {
+  const code = `const x = <T,>(v: T) => v;\nexport const apiSecret = "${SECRET}";\n`;
+  const r = await audit({ 'a.mts': code, 'b.cts': code });
+  assert.equal(r.filesScanned, 2);
+  assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.mts:2', 'b.cts:2']);
+});
