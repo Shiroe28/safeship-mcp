@@ -346,3 +346,22 @@ test('unsafe YAML and pickle loading is found', async () => {
   assert.deepEqual(found(r, 'python/unsafe-deserialization'), ['a.py:2', 'a.py:5', 'b.py:2']);
   assert.equal(r.findings.find(f => f.file === 'b.py')?.severity, 'medium');
 });
+
+test('SQL with pasted values is found, and parameters are fine', async () => {
+  const lines = [
+    'cur.execute(f"select * from users where id = {uid}")',
+    'cur.execute("select * from users where id = %s" % uid)',
+    'cur.execute("delete from users where id = " + uid)',
+    'await session.execute(text(f"""\n  update users set name = \'{name}\'"""))',
+    'cur.execute("select {} from users".format(column))',
+  ];
+  const fine = [
+    'cur.execute("select * from users where id = %s", (uid,))',
+    'cur.execute(f"select * from users where id in ({placeholders})", ids)',
+    'cur.execute("select 1")',
+    'cur.execute(query)',
+    'job.execute(f"run {name}")',
+  ];
+  const r = await audit({ 'a.py': lines.join('\n') + '\n', 'b.py': fine.join('\n') + '\n' });
+  assert.deepEqual(found(r, 'python/sql-injection'), ['a.py:1', 'a.py:2', 'a.py:3', 'a.py:4', 'a.py:6']);
+});

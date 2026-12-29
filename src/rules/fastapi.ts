@@ -1,5 +1,5 @@
 import { lineAt, type Finding, type Rule } from '../types.js';
-import { balancedParens, isPython, stripComments } from './util.js';
+import { balancedParens, isPython, isTestPath, stripComments } from './util.js';
 
 const corsWildcard: Rule = {
   id: 'fastapi/cors-wildcard-credentials',
@@ -128,4 +128,40 @@ const unsafeLoad: Rule = {
   },
 };
 
-export const fastapiRules: Rule[] = [corsWildcard, shellTrue, evalExec, unsafeLoad];
+const SQL_START = /^\s*(?:select|insert|update|delete|replace|with|create|alter|drop|truncate)\b/i;
+/** A placeholder list such as `{",".join("?" * n)}` holds no values. */
+const PLACEHOLDER_LIST = /\?|%s|placeholders?/i;
+
+/** Whether this call gets SQL with values pasted into the text. */
+function pastesIntoSql(call: string): boolean {
+  const m = /^\(\s*(?:(?:\w+\.)?text\s*\(\s*)?([a-z]{0,2})("""|\'\'\'|"|')([\s\S]*?)(?<!\\)\2\s*(%(?!=)|\+|\.format\s*\()?/i.exec(call);
+  if (!m || !SQL_START.test(m[3]!)) return false;
+  if (m[4]) return true;
+  if (!/f/i.test(m[1]!)) return false;
+  const values = [...m[3]!.replace(/\{\{|\}\}/g, '').matchAll(/\{([^{}]+)\}/g)];
+  return values.some(v => !PLACEHOLDER_LIST.test(v[1]!));
+}
+
+const sqlInjection: Rule = {
+  id: 'python/sql-injection',
+  severity: 'high',
+  description: 'SQL built with an f-string, %, + or .format() and passed to execute().',
+  run(ctx) {
+    const out: Finding[] = [];
+    for (const f of ctx.files) {
+      if (!isPython(f.path) || isTestPath(f.path)) continue;
+      const text = stripComments(f.content, 'py');
+      for (const m of text.matchAll(/\.(?:execute|executemany|executescript)\s*\(/g)) {
+        if (!pastesIntoSql(balancedParens(text, m.index + m[0].length - 1))) continue;
+        out.push({
+          ruleId: 'python/sql-injection', severity: 'high', file: f.path, line: lineAt(text, m.index),
+          message: 'Values are pasted into the SQL text, so input can change the query.',
+          fix: 'Pass them as parameters, e.g. cur.execute("select * from users where id = %s", (user_id,)).',
+        });
+      }
+    }
+    return out;
+  },
+};
+
+export const fastapiRules: Rule[] = [corsWildcard, shellTrue, evalExec, unsafeLoad, sqlInjection];

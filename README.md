@@ -102,6 +102,7 @@ The verdict is `BLOCK DEPLOY` when any critical or high finding exists, `REVIEW`
 | `python/shell-injection` | High | `shell=True`, `os.system`, `os.popen`, `create_subprocess_shell` |
 | `python/eval-exec` | High | `eval()` / `exec()` on non-literal input |
 | `python/unsafe-deserialization` | High / Medium | `yaml.load` without a safe loader, `pickle.load` |
+| `python/sql-injection` | High | SQL built with an f-string, `%`, `+` or `.format()` inside `execute()` |
 
 Scanned: `.ts .tsx .mts .cts .js .jsx .mjs .cjs .py .sql` and `.env*` files. `.json .yml .yaml` files are only searched for provider keys, without lock files, and `.vue .svelte .astro` files only for secrets. Skipped: `node_modules`, `.next`, `.git`, `dist`, `build`, `.venv`, `venv`, `__pycache__`, `.turbo`, `coverage`, `out`, `.cache`. Files over 1 MB are not scanned either, and the report names them.
 
