@@ -1,5 +1,5 @@
 import { lineAt, type Finding, type Rule, type SourceFile } from '../types.js';
-import { entropy, isCode, isEnvFile, isEnvTemplate, isPython, isTestPath, parseEnv, PLACEHOLDER, stripComments } from './util.js';
+import { entropy, isCode, isConfig, isEnvFile, isEnvTemplate, isPython, isTestPath, parseEnv, PLACEHOLDER, stripComments } from './util.js';
 
 const PROVIDER_KEYS: { name: string; re: RegExp }[] = [
   { name: 'AWS access key id', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
@@ -26,6 +26,8 @@ const SENSITIVE_NAME = /SECRET|SERVICE_ROLE|SERVICE_KEY|PRIVATE|PASSWORD|PASSWD|
 function scanProviderKeys(file: SourceFile, text: string): Finding[] {
   const out: Finding[] = [];
   for (const { name, re } of PROVIDER_KEYS) {
+    // Firebase puts this one in every Android app, so it is no secret there.
+    if (name === 'Google API key' && /(^|\/)google-services\.json$/.test(file.path)) continue;
     for (const m of text.matchAll(re)) {
       out.push({
         ruleId: 'secrets/hardcoded-key', severity: 'critical', file: file.path, line: lineAt(text, m.index),
@@ -44,6 +46,7 @@ const hardcodedKey: Rule = {
   run(ctx) {
     const out: Finding[] = [];
     for (const file of ctx.files) {
+      if (isConfig(file.path)) { out.push(...scanProviderKeys(file, file.content)); continue; }
       if (!isCode(file.path) && !isPython(file.path)) continue;
       const text = stripComments(file.content, isPython(file.path) ? 'py' : 'js');
       const provider = scanProviderKeys(file, text);
