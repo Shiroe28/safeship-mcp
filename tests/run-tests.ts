@@ -1,13 +1,14 @@
 // Fixture + false-positive tests. Run after `npm run build`: node --test tests/run-tests.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { runAudit } from '../dist/audit.js';
 import { formatReport } from '../dist/formatter.js';
 import { parseIgnoreFile } from '../dist/scanner.js';
+import { stripComments } from '../dist/rules/util.js';
 
 type Finding = { ruleId: string; severity: string; file: string; line: number };
 
@@ -25,6 +26,20 @@ function stage(name: string, gitignore: string | null, extra: Record<string, str
   execFileSync('git', ['-c', 'core.autocrlf=false', 'add', '-A'], { cwd: dir, stdio: 'ignore' });
   return dir;
 }
+
+/** Audits a throwaway project made of these files. */
+async function audit(files: Record<string, string>) {
+  const dir = mkdtempSync(join(tmpdir(), 'safeship-inline-'));
+  temps.push(dir);
+  for (const [p, c] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, p)), { recursive: true });
+    writeFileSync(join(dir, p), c);
+  }
+  return runAudit(dir);
+}
+
+/** The lines a rule reported, as `file:line`. */
+const found = (r: { findings: Finding[] }, ruleId: string) => r.findings.filter(f => f.ruleId === ruleId).map(f => `${f.file}:${f.line}`);
 
 const has = (fs: Finding[], ruleId: string, file: string) => fs.some(f => f.ruleId === ruleId && f.file === file);
 
@@ -92,7 +107,7 @@ test('rule:<id> in .safeshipignore disables a rule project-wide', async () => {
 
 test('report stays within the ~800 token budget', async () => {
   const r = await runAudit(stage('vulnerable', null));
-  const text = formatReport(r, 100);
+  const text = formatReport(r);
   assert.ok(text.length <= 3400, `report is ${text.length} chars`);
   assert.match(text, /BLOCK DEPLOY/);
 });
@@ -111,4 +126,149 @@ test('Next.js AST rules: precise lines, only mutating handlers flagged', async (
 test('Next.js rules tolerate unparseable files', async () => {
   const dir = stage('clean', '.env\n', { 'broken.tsx': '"use client"\nexport default function ( {{{ process.env.SECRET_TOKEN' });
   await assert.doesNotReject(runAudit(dir));
+});
+
+test('a permissive write policy is found after a read policy', async () => {
+  const r = await audit({ 'a.sql': [
+    'create policy mine on notes for select using (auth.uid() = owner);',
+    'create policy anyone on notes for insert with check (true);',
+    'create policy own on notes for update using (auth.uid() = owner);',
+    'create policy readable on notes for select using (true);',
+  ].join('\n') });
+  assert.deepEqual(found(r, 'supabase/permissive-policy'), ['a.sql:2']);
+});
+
+test('RLS on a table in another schema does not count', async () => {
+  const r = await audit({ 'a.sql': [
+    'create table private.users (id int);',
+    'alter table private.users enable row level security;',
+    'create table public.users (id int);',
+    'create table notes (id int);',
+    'alter table public.notes enable row level security;',
+  ].join('\n') });
+  assert.deepEqual(found(r, 'supabase/rls-missing'), ['a.sql:3']);
+});
+
+const SECRET = 'aB3dE5fG7hJ9kL1mN3pQ5rS7';
+
+test('a comment sign inside a JavaScript string hides nothing', async () => {
+  const r = await audit({ 'a.ts': `const glob = "src/*.ts";\nconst apiSecret = "${SECRET}";\nconst other = "x*/y";\n` });
+  assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.ts:2']);
+});
+
+test('JavaScript comments are blanked and strings are kept', () => {
+  assert.equal(stripComments('a /* b */ c // d', 'js'), 'a' + ' '.repeat(9) + 'c' + ' '.repeat(5));
+  assert.equal(stripComments('"// a" + \'/* b */\' + `// c`', 'js'), '"// a" + \'/* b */\' + `// c`');
+  assert.equal(stripComments('<a>https://example.com</a>', 'js'), '<a>https://example.com</a>');
+  assert.equal(stripComments('/* a\nb */', 'js'), '    \n    ');
+});
+
+test('a # inside a Python string hides nothing', async () => {
+  const r = await audit({ 'a.py': 'log("task #1"); subprocess.run(cmd, shell=True)\n# subprocess.run(cmd, shell=True)\n' });
+  assert.deepEqual(found(r, 'python/shell-injection'), ['a.py:1']);
+  assert.equal(stripComments('x = 1# note', 'py'), 'x = 1' + ' '.repeat(6));
+});
+
+test('a CORS wildcard is found among other origins', async () => {
+  const cors = (origins: string) => `app.add_middleware(CORSMiddleware, allow_origins=${origins}, allow_credentials=True)\n`;
+  const r = await audit({ 'a.py': cors('["https://a.com", "*"]') + cors('("*",)') + cors('["https://a.com"]') + cors('["https://*.a.com"]') });
+  assert.deepEqual(found(r, 'fastapi/cors-wildcard-credentials'), ['a.py:1', 'a.py:2']);
+});
+
+test('asyncio shell commands are found', async () => {
+  const r = await audit({ 'a.py': 'await asyncio.create_subprocess_shell(cmd)\nawait asyncio.create_subprocess_exec("ls", path)\n' });
+  assert.deepEqual(found(r, 'python/shell-injection'), ['a.py:1']);
+});
+
+test('subprocess is recognized under imported names', async () => {
+  const bad = (name: string) => `${name}(cmd, shell=True)\n`;
+  const r = await audit({
+    'a.py': 'from subprocess import run, Popen as P\n' + bad('run') + bad('P') + bad('model.run'),
+    'b.py': 'import subprocess as sp\n' + bad('sp.call'),
+    'c.py': 'from subprocess import (\n  check_output,\n)\n' + bad('check_output'),
+    'd.py': bad('run'),
+  });
+  assert.deepEqual(found(r, 'python/shell-injection'), ['a.py:2', 'a.py:3', 'b.py:2', 'c.py:4']);
+});
+
+test('.mts and .cts files are scanned', async () => {
+  const code = `const x = <T,>(v: T) => v;\nexport const apiSecret = "${SECRET}";\n`;
+  const r = await audit({ 'a.mts': code, 'b.cts': code });
+  assert.equal(r.filesScanned, 2);
+  assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.mts:2', 'b.cts:2']);
+});
+
+test('destructured process.env is found in client components', async () => {
+  const read = 'const {\n  STRIPE_SECRET,\n  DATABASE_URL: url,\n  NEXT_PUBLIC_NAME,\n} = process.env;\n';
+  const r = await audit({ 'a.tsx': `"use client";\n${read}`, 'b.ts': read });
+  assert.deepEqual(found(r, 'nextjs/client-secret-env'), ['a.tsx:3', 'a.tsx:4']);
+});
+
+test('server actions exported in a list are checked', async () => {
+  const r = await audit({
+    'a.ts': '"use server";\nconst save = async () => { await db.insert(x); };\nasync function helper() { await db.insert(x); }\nexport { save as store };\n',
+    'b.ts': '"use server";\nasync function save() { await db.insert(x); }\nexport default save;\n',
+  });
+  assert.deepEqual(found(r, 'nextjs/unauthenticated-server-action'), ['a.ts:2', 'b.ts:2']);
+});
+
+test('proxy.ts counts as middleware, but only next to the app folder', async () => {
+  const route = { 'src/app/api/x/route.ts': 'export async function POST() { return save(); }\n' };
+  const proxy = 'export function proxy(request) { return auth(request); }\n';
+  const severity = async (files: Record<string, string>) =>
+    (await audit({ ...route, ...files })).findings.find(f => f.ruleId === 'nextjs/unauthenticated-route')?.severity;
+  assert.equal(await severity({}), 'high');
+  assert.equal(await severity({ 'src/proxy.ts': proxy }), 'medium');
+  assert.equal(await severity({ 'src/lib/proxy.ts': proxy }), 'high');
+});
+
+test('GitLab tokens are found', async () => {
+  const token = 'glpat' + '-' + SECRET.slice(0, 20);
+  const r = await audit({ 'a.ts': `const remote = "${token}";\nconst name = "glpat-short";\n` });
+  assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.ts:1']);
+});
+
+test('RLS that is turned on again later is fine', async () => {
+  const off = 'alter table t disable row level security;\n';
+  const on = 'alter table t enable row level security;\n';
+  const rls = async (files: Record<string, string>) => found(await audit(files), 'supabase/rls-missing');
+  assert.deepEqual(await rls({ '1.sql': off, '2.sql': on }), []);
+  assert.deepEqual(await rls({ 'a.sql': off + on }), []);
+  assert.deepEqual(await rls({ '9.sql': off, '10.sql': on }), []);
+  assert.deepEqual(await rls({ 'a.sql': on + off }), ['a.sql:2']);
+  assert.deepEqual(await rls({ '1.sql': on, '2.sql': off }), ['2.sql:1']);
+  assert.deepEqual(await rls({ '1.sql': off, '2.down.sql': on }), ['1.sql:1']);
+  assert.deepEqual(await rls({ 'a.sql': off, 'b.sql': on }), ['a.sql:1'], 'the order of these is unknown');
+});
+
+test('a table that is dropped later needs no RLS', async () => {
+  const make = 'create table t (id int);\n';
+  const rls = async (files: Record<string, string>) => found(await audit(files), 'supabase/rls-missing');
+  assert.deepEqual(await rls({ '1.sql': make, '2.sql': 'drop table if exists other, public.t cascade;\n' }), []);
+  assert.deepEqual(await rls({ 'a.sql': 'drop table if exists t;\n' + make }), ['a.sql:2']);
+  assert.deepEqual(await rls({ '1.sql': make, '2.sql': 'drop table t;\n', '3.sql': make }), ['3.sql:1']);
+  const on = 'alter table t enable row level security;\n';
+  assert.deepEqual(await rls({ '1.sql': make, '2.sql': on, '3.sql': 'drop table t;\n', '4.sql': make }), ['4.sql:1']);
+  assert.deepEqual(await rls({ '1.sql': make + on + 'drop table t;\n' + make + on }), []);
+  assert.deepEqual(await rls({ '1.sql': make, '2_rollback.sql': 'drop table t;\n' }), ['1.sql:1']);
+  assert.deepEqual(await rls({ '1.sql': make, '2.sql': 'drop table private.t;\n' }), ['1.sql:1']);
+});
+
+test('the report names files that are too large to scan', async () => {
+  const big = '-- ' + 'x'.repeat(1_000_000);
+  const r = await audit({ 'a.sql': big, 'b.sql': 'select 1;\n' });
+  assert.equal(r.filesScanned, 1);
+  assert.match(formatReport(r), /^Not scanned, over 1 MB: a\.sql$/m);
+  const many = await audit({ '1.sql': big, '2.sql': big, '3.sql': big, '4.sql': big });
+  assert.match(formatReport(many), /1\.sql, 2\.sql, 3\.sql and 1 more$/m);
+  assert.doesNotMatch(formatReport(await audit({ 'b.sql': 'select 1;\n' })), /Not scanned/);
+});
+
+test('maxFindings lists as many findings as asked for', () => {
+  const finding = (i: number) => ({ ruleId: 'x/y', severity: 'high' as const, file: `f${i}.ts`, line: 1, message: 'm'.repeat(120), fix: 'f'.repeat(80) });
+  const r = { root: '', filesScanned: 1, findings: Array.from({ length: 100 }, (_, i) => finding(i)), suppressed: 0, tooLarge: [], durationMs: 1 };
+  const shown = (max?: number) => formatReport(r, max).match(/^- \[/gm)!.length;
+  assert.equal(shown(100), 100);
+  assert.equal(shown(5), 5);
+  assert.ok(shown() < 25, 'the default stays compact');
 });

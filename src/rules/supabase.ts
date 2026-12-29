@@ -5,11 +5,29 @@ const IDENT = String.raw`(?:"[^"]+"|[\w$]+)`;
 const TABLE_NAME = String.raw`(?:(${IDENT})\s*\.\s*)?(${IDENT})`;
 const CREATE_TABLE = new RegExp(String.raw`\bcreate\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?${TABLE_NAME}`, 'gi');
 const ENABLE_RLS = new RegExp(String.raw`\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?${TABLE_NAME}\s+enable\s+row\s+level\s+security`, 'gi');
+const DROP_TABLE = new RegExp(String.raw`\bdrop\s+table\s+(?:if\s+exists\s+)?(${TABLE_NAME}(?:\s*,\s*${TABLE_NAME})*)`, 'gi');
 const DISABLE_RLS = new RegExp(String.raw`\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?${TABLE_NAME}\s+disable\s+row\s+level\s+security`, 'gi');
-const PERMISSIVE_POLICY = /\bcreate\s+policy\s+("[^"]+"|\w+)\s+on\s+([\w."]+)[\s\S]*?(?:using|with\s+check)\s*\(\s*true\s*\)[\s\S]*?;/gi;
+// [^;] keeps a match inside one statement.
+const PERMISSIVE_POLICY = /\bcreate\s+policy\s+("[^"]+"|\w+)\s+on\s+([\w."]+)[^;]*?(?:using|with\s+check)\s*\(\s*true\s*\)[^;]*/gi;
 
 const norm = (s: string | undefined) => (s ?? '').replace(/"/g, '').toLowerCase();
+/** Postgres puts a table without a schema in public. */
+const tableKey = (m: RegExpMatchArray) => `${norm(m[1]) || 'public'}.${norm(m[2])}`;
 const isExposedSchema = (schema: string) => schema === '' || schema === 'public';
+
+interface Statement { table: string; path: string; index: number }
+
+/** Whether `a` surely runs after `b` on the same table: later in one file, or in a later numbered migration next to it. */
+function runsAfter(a: Statement, b: Statement): boolean {
+  if (a.table !== b.table) return false;
+  if (a.path === b.path) return a.index > b.index;
+  const split = (path: string) => [path.slice(0, path.lastIndexOf('/') + 1), path.slice(path.lastIndexOf('/') + 1)] as const;
+  const [dirA, nameA] = split(a.path), [dirB, nameB] = split(b.path);
+  // Files that undo a migration do not run on the way up.
+  if (dirA !== dirB || [nameA, nameB].some(n => !/^\d/.test(n) || /[._-](down|undo|revert|rollback)\b/i.test(n))) return false;
+  const [numberA, numberB] = [nameA, nameB].map(n => BigInt(/^\d+/.exec(n)![0]));
+  return numberA! > numberB!;
+}
 
 const rlsMissing: Rule = {
   id: 'supabase/rls-missing',
@@ -17,13 +35,24 @@ const rlsMissing: Rule = {
   description: 'Tables created in the public schema without ENABLE ROW LEVEL SECURITY in any migration.',
   run(ctx) {
     const sql = ctx.files.filter(f => f.path.endsWith('.sql')).map(f => ({ f, text: stripComments(f.content, 'sql') }));
-    const enabled = new Set<string>();
-    for (const { text } of sql) for (const m of text.matchAll(ENABLE_RLS)) enabled.add(norm(m[2]));
+    const enables: Statement[] = [];
+    for (const { f, text } of sql) {
+      for (const m of text.matchAll(ENABLE_RLS)) {
+        enables.push({ table: tableKey(m), path: f.path, index: m.index });
+      }
+    }
+    const drops = sql.flatMap(({ f, text }) => [...text.matchAll(DROP_TABLE)].flatMap(d =>
+      [...d[1]!.matchAll(new RegExp(TABLE_NAME, 'g'))].map(m => ({ table: tableKey(m), path: f.path, index: d.index }))));
     const out: Finding[] = [];
     for (const { f, text } of sql) {
       for (const m of text.matchAll(CREATE_TABLE)) {
         const schema = norm(m[1]), table = norm(m[2]);
-        if (!isExposedSchema(schema) || enabled.has(table)) continue;
+        if (!isExposedSchema(schema)) continue;
+        const here = { table: tableKey(m), path: f.path, index: m.index };
+        if (drops.some(d => runsAfter(d, here))) continue;
+        // RLS goes away with a table, so a new table with the same name needs it again.
+        const lost = (e: Statement) => drops.some(d => runsAfter(d, e) && runsAfter(here, d));
+        if (enables.some(e => e.table === here.table && !lost(e))) continue;
         out.push({
           ruleId: 'supabase/rls-missing', severity: 'critical', file: f.path, line: lineAt(text, m.index),
           message: `Table "${table}" has no ENABLE ROW LEVEL SECURITY; the anon key can read and write every row via the REST API.`,
@@ -32,6 +61,8 @@ const rlsMissing: Rule = {
       }
       for (const m of text.matchAll(DISABLE_RLS)) {
         if (!isExposedSchema(norm(m[1]))) continue;
+        const here = { table: tableKey(m), path: f.path, index: m.index };
+        if (enables.some(e => runsAfter(e, here))) continue;
         out.push({
           ruleId: 'supabase/rls-missing', severity: 'critical', file: f.path, line: lineAt(text, m.index),
           message: `RLS is explicitly disabled on "${norm(m[2])}".`,

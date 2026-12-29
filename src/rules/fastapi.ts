@@ -4,7 +4,7 @@ import { balancedParens, isPython, stripComments } from './util.js';
 const corsWildcard: Rule = {
   id: 'fastapi/cors-wildcard-credentials',
   severity: 'high',
-  description: 'CORSMiddleware with allow_origins=["*"] (or a match-all regex) together with allow_credentials=True.',
+  description: 'CORSMiddleware with "*" in allow_origins (or a match-all regex) together with allow_credentials=True.',
   run(ctx) {
     const out: Finding[] = [];
     for (const f of ctx.files) {
@@ -13,7 +13,7 @@ const corsWildcard: Rule = {
       for (const m of text.matchAll(/add_middleware\s*\(/g)) {
         const call = balancedParens(text, m.index + m[0].length - 1);
         if (!/\bCORSMiddleware\b/.test(call)) continue;
-        const wildcard = /allow_origins\s*=\s*\[\s*["']\*["']\s*\]/.test(call) || /allow_origin_regex\s*=\s*r?["']\.\*["']/.test(call);
+        const wildcard = /allow_origins\s*=\s*[[(][^\])]*["']\*["']/.test(call) || /allow_origin_regex\s*=\s*r?["']\.\*["']/.test(call);
         const creds = /allow_credentials\s*=\s*True\b/.test(call);
         if (wildcard && creds) {
           out.push({
@@ -28,6 +28,22 @@ const corsWildcard: Rule = {
   },
 };
 
+const SUBPROCESS = 'run|call|check_call|check_output|Popen';
+
+/** Matches calls to subprocess, also under the names a file imports it by. */
+function subprocessCalls(text: string): RegExp {
+  const modules = ['subprocess', ...[...text.matchAll(/\bimport\s+subprocess\s+as\s+(\w+)/g)].map(m => m[1]!)];
+  const names: string[] = [];
+  for (const m of text.matchAll(/\bfrom\s+subprocess\s+import\s+(?:\(([^)]*)\)|([^\n;]+))/g)) {
+    for (const part of (m[1] ?? m[2]!).split(',')) {
+      const [, name, alias] = /^\s*(\w+)(?:\s+as\s+(\w+))?\s*$/.exec(part) ?? [];
+      if (name && new RegExp(`^(?:${SUBPROCESS})$`).test(name)) names.push(alias ?? name);
+    }
+  }
+  const direct = names.length ? `|(?<![\\w.])(?:${names.join('|')})` : '';
+  return new RegExp(`(?:\\b(?:${modules.join('|')})\\.(?:${SUBPROCESS})${direct})\\s*\\(`, 'g');
+}
+
 const shellTrue: Rule = {
   id: 'python/shell-injection',
   severity: 'high',
@@ -37,7 +53,7 @@ const shellTrue: Rule = {
     for (const f of ctx.files) {
       if (!isPython(f.path)) continue;
       const text = stripComments(f.content, 'py');
-      for (const m of text.matchAll(/\bsubprocess\.(?:run|call|check_call|check_output|Popen)\s*\(/g)) {
+      for (const m of text.matchAll(subprocessCalls(text))) {
         const call = balancedParens(text, m.index + m[0].length - 1);
         if (/\bshell\s*=\s*True\b/.test(call)) {
           out.push({
@@ -46,6 +62,13 @@ const shellTrue: Rule = {
             fix: 'Pass an argument list with shell=False, e.g. subprocess.run(["ls", path], check=True).',
           });
         }
+      }
+      for (const m of text.matchAll(/(?<!\bdef\s+)\bcreate_subprocess_shell\s*\(/g)) {
+        out.push({
+          ruleId: 'python/shell-injection', severity: 'high', file: f.path, line: lineAt(text, m.index),
+          message: 'create_subprocess_shell runs the command through the shell.',
+          fix: 'Use asyncio.create_subprocess_exec(program, *args) with separate arguments.',
+        });
       }
       for (const m of text.matchAll(/\bos\.(?:system|popen)\s*\(/g)) {
         out.push({

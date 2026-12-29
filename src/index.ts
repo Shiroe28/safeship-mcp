@@ -21,7 +21,7 @@ function createServer(): McpServer {
       inputSchema: z.object({
         path: z.string().optional().describe('Absolute path to the project root. Defaults to the server working directory.'),
         minSeverity: severity.optional().describe('Lowest severity to report. Default: low.'),
-        maxFindings: z.number().int().min(1).max(100).optional().describe('Maximum findings listed. Default: 25.'),
+        maxFindings: z.number().int().min(1).max(100).optional().describe('Maximum findings listed. Without it, up to 25 that fit in about 800 tokens.'),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },

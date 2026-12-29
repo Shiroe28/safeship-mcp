@@ -17,7 +17,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that au
 
 - **Local and read-only.** No network access, no telemetry; source code never leaves the machine.
 - **No build required.** Regex rules handle SQL, Python and env files; Babel AST rules handle JavaScript and TypeScript.
-- **Compact output.** Reports stay under ~800 tokens, are ordered by severity, and include a fix for every finding.
+- **Compact output.** Reports stay under ~800 tokens unless you ask for more with `maxFindings`. They are ordered by severity, and include a fix for every finding.
 
 ## Installation
 
@@ -69,7 +69,7 @@ Ask your assistant to audit the project, for example *"Audit this project with s
 | --- | --- | --- |
 | `path` | Server working directory | Absolute path to the project root |
 | `minSeverity` | `low` | Lowest severity reported: `critical`, `high`, `medium`, `low` |
-| `maxFindings` | `25` | Maximum findings listed (1–100) |
+| `maxFindings` | Up to `25` that fit in ~800 tokens | Maximum findings listed (1–100). When set, only this number limits the report |
 
 Example report:
 
@@ -98,11 +98,11 @@ The verdict is `BLOCK DEPLOY` when any critical or high finding exists, `REVIEW`
 | `supabase/rls-missing` | Critical | Public tables without row level security, or RLS disabled |
 | `supabase/permissive-policy` | High | Write policies using `USING (true)` / `WITH CHECK (true)` |
 | `supabase/service-role-client` | Critical | `service_role` referenced in client-side code |
-| `fastapi/cors-wildcard-credentials` | High | `allow_origins=["*"]` combined with `allow_credentials=True` |
-| `python/shell-injection` | High | `shell=True`, `os.system`, `os.popen` |
+| `fastapi/cors-wildcard-credentials` | High | `"*"` in `allow_origins` combined with `allow_credentials=True` |
+| `python/shell-injection` | High | `shell=True`, `os.system`, `os.popen`, `create_subprocess_shell` |
 | `python/eval-exec` | High | `eval()` / `exec()` on non-literal input |
 
-Scanned: `.ts .tsx .js .jsx .mjs .cjs .py .sql` and `.env*` files. Skipped: `node_modules`, `.next`, `.git`, `dist`, `build`, `.venv`, `venv`, `__pycache__`, `.turbo`, `coverage`, `out`.
+Scanned: `.ts .tsx .mts .cts .js .jsx .mjs .cjs .py .sql` and `.env*` files. Skipped: `node_modules`, `.next`, `.git`, `dist`, `build`, `.venv`, `venv`, `__pycache__`, `.turbo`, `coverage`, `out`. Files over 1 MB are not scanned either, and the report names them.
 
 ## Suppressing findings
 
@@ -140,7 +140,7 @@ Work is done on `feat/*` branches and merged by pull request into `dev`, then re
 
 ## Limitations
 
-safeship uses static heuristics and does not replace a security review. Auth detection recognizes common calls such as `auth()`, `getUser()` and `verify*()`. A route protected only by a custom helper or by `middleware.ts` may need an inline suppression.
+safeship uses static heuristics and does not replace a security review. Auth detection recognizes common calls such as `auth()`, `getUser()` and `verify*()`. A route protected only by a custom helper or by `middleware.ts` (`proxy.ts` since Next.js 16) may need an inline suppression.
 
 ## License
 

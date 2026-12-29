@@ -22,7 +22,7 @@ function parseFile(file: SourceFile, cache: AstCache): t.File | null {
     ast = parse(file.content, {
       sourceType: 'module',
       errorRecovery: true,
-      plugins: file.path.endsWith('.ts') || file.path.endsWith('.mts') ? ['typescript'] : ['typescript', 'jsx'],
+      plugins: /\.[cm]?ts$/.test(file.path) ? ['typescript'] : ['typescript', 'jsx'],
     }) as unknown as t.File;
   } catch {
     try {
@@ -82,6 +82,9 @@ function forEachFile(ctx: ScanContext, cb: (file: SourceFile, ast: t.File) => vo
 
 const lineOf = (n: t.Node) => n.loc?.start.line ?? 0;
 
+const isProcessEnv = (n: t.Node | null | undefined) =>
+  n?.type === 'MemberExpression' && n.object.type === 'Identifier' && n.object.name === 'process' && n.property.type === 'Identifier' && n.property.name === 'env';
+
 const clientSecretEnv: Rule = {
   id: 'nextjs/client-secret-env',
   severity: 'critical',
@@ -90,23 +93,28 @@ const clientSecretEnv: Rule = {
     const out: Finding[] = [];
     forEachFile(ctx, (file, ast) => {
       if (!directives(ast.program).includes('use client')) return;
+      const report = (key: t.Node, node: t.Node) => {
+        const name = key.type === 'Identifier' ? key.name : key.type === 'StringLiteral' ? key.value : null;
+        if (!name || name.startsWith('NEXT_PUBLIC_') || name === 'NODE_ENV') return;
+        const secret = SENSITIVE.test(name);
+        out.push({
+          ruleId: 'nextjs/client-secret-env', severity: secret ? 'critical' : 'medium', file: file.path, line: lineOf(node),
+          message: secret
+            ? `Client component reads server secret ${name}; if it is ever inlined or proxied it leaks to every visitor.`
+            : `Client component reads ${name}, which is undefined in the browser (only NEXT_PUBLIC_ vars are inlined).`,
+          fix: secret
+            ? 'Move this logic into a Server Component, route handler or server action and pass only the result to the client.'
+            : 'Read it on the server, or rename to NEXT_PUBLIC_ only if the value is safe to publish.',
+        });
+      };
       traverse(ast, {
         MemberExpression(p) {
-          const { object, property } = p.node;
-          if (object.type !== 'MemberExpression' || object.object.type !== 'Identifier' || object.object.name !== 'process') return;
-          if (object.property.type !== 'Identifier' || object.property.name !== 'env') return;
-          const name = property.type === 'Identifier' ? property.name : property.type === 'StringLiteral' ? property.value : null;
-          if (!name || name.startsWith('NEXT_PUBLIC_') || name === 'NODE_ENV') return;
-          const secret = SENSITIVE.test(name);
-          out.push({
-            ruleId: 'nextjs/client-secret-env', severity: secret ? 'critical' : 'medium', file: file.path, line: lineOf(p.node),
-            message: secret
-              ? `Client component reads server secret ${name}; if it is ever inlined or proxied it leaks to every visitor.`
-              : `Client component reads ${name}, which is undefined in the browser (only NEXT_PUBLIC_ vars are inlined).`,
-            fix: secret
-              ? 'Move this logic into a Server Component, route handler or server action and pass only the result to the client.'
-              : 'Read it on the server, or rename to NEXT_PUBLIC_ only if the value is safe to publish.',
-          });
+          if (isProcessEnv(p.node.object)) report(p.node.property, p.node);
+        },
+        // const { STRIPE_SECRET } = process.env
+        VariableDeclarator(p) {
+          if (p.node.id.type !== 'ObjectPattern' || !isProcessEnv(p.node.init)) return;
+          for (const prop of p.node.id.properties) if (prop.type === 'ObjectProperty' && !prop.computed) report(prop.key, prop);
         },
       });
     });
@@ -114,18 +122,27 @@ const clientSecretEnv: Rule = {
   },
 };
 
+/** Next.js 16 calls middleware `proxy`. Any file can have that name, so it must be next to the app or pages folder. */
+function isMiddleware(ctx: ScanContext, path: string): boolean {
+  if (/(^|\/)middleware\.[jt]s$/.test(path)) return true;
+  const dir = /^(.*\/)?proxy\.[jt]s$/.exec(path);
+  if (!dir) return false;
+  const at = dir[1] ?? '';
+  return ctx.files.some(f => f.path.startsWith(`${at}app/`) || f.path.startsWith(`${at}pages/`));
+}
+
 const unauthenticatedRoute: Rule = {
   id: 'nextjs/unauthenticated-route',
   severity: 'high',
   description: 'App Router route.ts handlers for POST/PUT/PATCH/DELETE with no visible auth or signature check.',
   run(ctx) {
     const out: Finding[] = [];
-    const middlewareAuth = ctx.files.some(f => /(^|\/)(src\/)?middleware\.[jt]s$/.test(f.path) && /\b(auth|getToken|getSession|clerkMiddleware|withAuth|updateSession|getUser)\b/.test(f.content));
+    const middlewareAuth = ctx.files.find(f => isMiddleware(ctx, f.path) && /\b(auth|getToken|getSession|clerkMiddleware|withAuth|updateSession|getUser)\b/.test(f.content))?.path;
     forEachFile(ctx, (file, ast) => {
       if (!ROUTE_FILE.test(file.path)) return;
       const report = (method: string, node: t.Node) => out.push({
         ruleId: 'nextjs/unauthenticated-route', severity: middlewareAuth ? 'medium' : 'high', file: file.path, line: lineOf(node),
-        message: `${method} handler performs no auth, session or signature check${middlewareAuth ? ' (middleware.ts may cover it; verify the matcher)' : ''}; anyone can call it.`,
+        message: `${method} handler performs no auth, session or signature check${middlewareAuth ? ` (${middlewareAuth} may cover it; verify the matcher)` : ''}; anyone can call it.`,
         fix: 'Check the session first (e.g. const user = await auth(); if (!user) return new Response(null, { status: 401 })), or verify the webhook signature.',
       });
       traverse(ast, {
@@ -153,6 +170,17 @@ const unauthenticatedRoute: Rule = {
   },
 };
 
+/** Names that a file exports apart from where they are made: `export { save }` or `export default save`. */
+function exportedLater(ast: t.File): Set<string> {
+  const names = new Set<string>();
+  for (const node of ast.program.body) {
+    if (node.type === 'ExportDefaultDeclaration' && node.declaration.type === 'Identifier') names.add(node.declaration.name);
+    if (node.type !== 'ExportNamedDeclaration' || node.source) continue;
+    for (const spec of node.specifiers) if (spec.type === 'ExportSpecifier' && spec.local.type === 'Identifier') names.add(spec.local.name);
+  }
+  return names;
+}
+
 const unauthenticatedAction: Rule = {
   id: 'nextjs/unauthenticated-server-action',
   severity: 'high',
@@ -161,6 +189,7 @@ const unauthenticatedAction: Rule = {
     const out: Finding[] = [];
     forEachFile(ctx, (file, ast) => {
       const fileLevel = directives(ast.program).includes('use server');
+      const listed = exportedLater(ast);
       const check = (name: string, fn: NodePath<t.Function>, node: t.Node) => {
         if (!fn.node.async) return;
         const s = signals(fn);
@@ -178,10 +207,11 @@ const unauthenticatedAction: Rule = {
           let name = 'anonymous';
           if (p.isFunctionDeclaration() && p.node.id) {
             name = p.node.id.name;
-            exported = p.parentPath.isExportNamedDeclaration() || p.parentPath.isExportDefaultDeclaration();
+            exported = p.parentPath.isExportNamedDeclaration() || p.parentPath.isExportDefaultDeclaration() || (p.parentPath.isProgram() && listed.has(name));
           } else if (p.parentPath.isVariableDeclarator() && p.parentPath.node.id.type === 'Identifier') {
             name = p.parentPath.node.id.name;
-            exported = !!p.parentPath.parentPath?.parentPath?.isExportNamedDeclaration();
+            const around = p.parentPath.parentPath?.parentPath;
+            exported = !!around?.isExportNamedDeclaration() || (!!around?.isProgram() && listed.has(name));
           } else if (p.parentPath.isExportDefaultDeclaration()) {
             exported = true;
           }
