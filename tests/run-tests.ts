@@ -365,3 +365,14 @@ test('SQL with pasted values is found, and parameters are fine', async () => {
   const r = await audit({ 'a.py': lines.join('\n') + '\n', 'b.py': fine.join('\n') + '\n' });
   assert.deepEqual(found(r, 'python/sql-injection'), ['a.py:1', 'a.py:2', 'a.py:3', 'a.py:4', 'a.py:6']);
 });
+
+test('requests without a certificate check are found', async () => {
+  const r = await audit({ 'a.py': [
+    'requests.get(url, verify=False)',
+    'httpx.AsyncClient(timeout=5, verify=False)',
+    'session.verify = False',
+    'requests.get(url, verify="ca.pem")',
+    'def check(token, verify=False): pass',
+  ].join('\n') });
+  assert.deepEqual(found(r, 'python/tls-verify-off'), ['a.py:1', 'a.py:2', 'a.py:3']);
+});

@@ -164,4 +164,28 @@ const sqlInjection: Rule = {
   },
 };
 
-export const fastapiRules: Rule[] = [corsWildcard, shellTrue, evalExec, unsafeLoad, sqlInjection];
+const HTTP_CALL = /\.(?:get|post|put|patch|delete|head|options|request|stream)\s*\(|\b(?:Async)?Client\s*\(/g;
+
+const tlsOff: Rule = {
+  id: 'python/tls-verify-off',
+  severity: 'high',
+  description: 'HTTPS requests that do not check the certificate (verify=False).',
+  run(ctx) {
+    const out: Finding[] = [];
+    for (const f of ctx.files) {
+      if (!isPython(f.path) || isTestPath(f.path)) continue;
+      const text = stripComments(f.content, 'py');
+      const calls = [...text.matchAll(HTTP_CALL)].filter(m => /[(,]\s*verify\s*=\s*False\b/.test(balancedParens(text, m.index + m[0].length - 1)));
+      for (const m of [...calls, ...text.matchAll(/\.verify\s*=\s*False\b|\bssl\._create_unverified_context\b/g)]) {
+        out.push({
+          ruleId: 'python/tls-verify-off', severity: 'high', file: f.path, line: lineAt(text, m.index),
+          message: 'The certificate is not checked, so anyone on the network can read and change this traffic.',
+          fix: 'Remove it. For a private certificate, pass its file: verify="/path/to/ca.pem".',
+        });
+      }
+    }
+    return out;
+  },
+};
+
+export const fastapiRules: Rule[] = [corsWildcard, shellTrue, evalExec, unsafeLoad, sqlInjection, tlsOff];
