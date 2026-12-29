@@ -13,6 +13,7 @@ export async function runAudit(root: string, opts: AuditOptions = {}): Promise<A
   const byPath = new Map(ctx.files.map(f => [f.path, f]));
   const min = SEVERITY_ORDER[opts.minSeverity ?? 'low'];
   const findings: Finding[] = [];
+  const failedRules: string[] = [];
   let suppressed = 0;
 
   for (const rule of opts.rules ?? ALL_RULES) {
@@ -22,6 +23,7 @@ export async function runAudit(root: string, opts: AuditOptions = {}): Promise<A
       results = rule.run(ctx);
     } catch (err) {
       console.error(`[safeship] rule ${rule.id} crashed:`, err);
+      failedRules.push(rule.id);
       continue;
     }
     for (const f of results) {
@@ -36,5 +38,5 @@ export async function runAudit(root: string, opts: AuditOptions = {}): Promise<A
     return seen.has(key) ? false : (seen.add(key), true);
   });
   unique.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.file.localeCompare(b.file) || a.line - b.line);
-  return { root: ctx.root, filesScanned: ctx.files.length, findings: unique, suppressed, tooLarge: ctx.tooLarge, durationMs: Date.now() - started };
+  return { root: ctx.root, filesScanned: ctx.files.length, findings: unique, suppressed, tooLarge: ctx.tooLarge, unread: ctx.unread, failedRules, durationMs: Date.now() - started };
 }

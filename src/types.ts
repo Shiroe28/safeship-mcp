@@ -28,6 +28,8 @@ export interface ScanContext {
   gitTracked: Set<string> | null;
   /** Files that were too large to scan. */
   tooLarge: string[];
+  /** Files that could not be read or parsed. Rules add to it. */
+  unread: string[];
 }
 
 export interface Rule {
@@ -43,6 +45,10 @@ export interface AuditReport {
   findings: Finding[];
   suppressed: number;
   tooLarge: string[];
+  /** Files that could not be read or parsed, so some rules did not see them. */
+  unread: string[];
+  /** Ids of rules that stopped with an error, so what they look for was not checked. */
+  failedRules: string[];
   durationMs: number;
 }
 

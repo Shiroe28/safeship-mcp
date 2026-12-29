@@ -1,5 +1,5 @@
 import { lineAt, type Finding, type Rule, type SourceFile } from '../types.js';
-import { entropy, isCode, isEnvFile, isEnvTemplate, isPython, isTestPath, parseEnv, PLACEHOLDER, stripComments } from './util.js';
+import { entropy, isCode, isComponent, isConfig, isEnvFile, isEnvTemplate, isPython, isTestPath, parseEnv, PLACEHOLDER, stripComments } from './util.js';
 
 const PROVIDER_KEYS: { name: string; re: RegExp }[] = [
   { name: 'AWS access key id', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
@@ -7,9 +7,14 @@ const PROVIDER_KEYS: { name: string; re: RegExp }[] = [
   { name: 'GitHub token', re: /\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{50,}\b/g },
   { name: 'GitLab token', re: /\bglpat-[A-Za-z0-9_-]{20,}/g },
   { name: 'Slack token', re: /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g },
+  { name: 'npm token', re: /\bnpm_[A-Za-z0-9]{36}\b/g },
+  { name: 'SendGrid API key', re: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g },
+  { name: 'Hugging Face token', re: /\bhf_[A-Za-z0-9]{34}\b/g },
+  { name: 'webhook signing secret', re: /\bwhsec_[A-Za-z0-9+/]{32,}/g },
   { name: 'Google API key', re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
   { name: 'OpenAI/Anthropic API key', re: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}\b/g },
   { name: 'private key block', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----/g },
+  { name: 'Supabase secret key', re: /\bsb_secret_[A-Za-z0-9_-]{20,}/g },
   { name: 'Supabase service_role JWT', re: /\beyJ[A-Za-z0-9_-]{10,}\.(?=[A-Za-z0-9_-]*?(?:InNlcnZpY2Vfcm9sZS|J2aWNlX3JvbG|zZXJ2aWNlX3JvbGU))[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g },
 ];
 
@@ -21,6 +26,8 @@ const SENSITIVE_NAME = /SECRET|SERVICE_ROLE|SERVICE_KEY|PRIVATE|PASSWORD|PASSWD|
 function scanProviderKeys(file: SourceFile, text: string): Finding[] {
   const out: Finding[] = [];
   for (const { name, re } of PROVIDER_KEYS) {
+    // Firebase puts this one in every Android app, so it is no secret there.
+    if (name === 'Google API key' && /(^|\/)google-services\.json$/.test(file.path)) continue;
     for (const m of text.matchAll(re)) {
       out.push({
         ruleId: 'secrets/hardcoded-key', severity: 'critical', file: file.path, line: lineAt(text, m.index),
@@ -39,7 +46,8 @@ const hardcodedKey: Rule = {
   run(ctx) {
     const out: Finding[] = [];
     for (const file of ctx.files) {
-      if (!isCode(file.path) && !isPython(file.path)) continue;
+      if (isConfig(file.path)) { out.push(...scanProviderKeys(file, file.content)); continue; }
+      if (!isCode(file.path) && !isComponent(file.path) && !isPython(file.path)) continue;
       const text = stripComments(file.content, isPython(file.path) ? 'py' : 'js');
       const provider = scanProviderKeys(file, text);
       out.push(...provider);
@@ -68,8 +76,8 @@ const publicEnvSecret: Rule = {
     const out: Finding[] = [];
     const seen = new Set<string>();
     for (const file of ctx.files) {
-      if (!isEnvFile(file.path) && !isCode(file.path)) continue;
-      const text = isCode(file.path) ? stripComments(file.content, 'js') : file.content.replace(/^\s*#.*$/gm, '');
+      if (!isEnvFile(file.path) && !isCode(file.path) && !isComponent(file.path)) continue;
+      const text = isEnvFile(file.path) ? file.content.replace(/^\s*#.*$/gm, '') : stripComments(file.content, 'js');
       for (const m of text.matchAll(PUBLIC_PREFIX)) {
         const name = m[1]! + m[2]!;
         if (!SENSITIVE_NAME.test(m[2]!) || /ANON|PUBLISHABLE|PUBLIC_KEY$/.test(m[2]!)) continue;

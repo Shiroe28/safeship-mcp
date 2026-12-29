@@ -7,6 +7,7 @@ import { isCode, isTestPath } from './util.js';
 const SENSITIVE = /SECRET|SERVICE_ROLE|SERVICE_KEY|PRIVATE|PASSWORD|PASSWD|DATABASE_URL|DB_URL|ADMIN|TOKEN|API_KEY/;
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const ROUTE_FILE = /(^|\/)app\/(.*\/)?route\.(ts|tsx|js|jsx|mjs)$/;
+const API_FILE = /(^|\/)pages\/api\/.*\.(ts|tsx|js|jsx|mjs)$/;
 /** Call names that count as an authentication / authorization / signature check. */
 const AUTH_CALL = /^(auth|getServerSession|getSession|getUser|getCurrentUser|currentUser|getAuth|getToken|getClaims|requireAuth\w*|requireUser|requireSession|requireAdmin|withAuth\w*|checkAuth\w*|isAuthenticated|isAuthorized|authenticate\w*|authorize\w*|assertAuth\w*|ensureAuth\w*|verify\w*|validate\w*(Token|Session|Signature|Request|Key)|constructEvent\w*|validateRequest|protect)$/i;
 const AUTH_STRING = /^(authorization|x-api-key|stripe-signature|x-hub-signature(-256)?|svix-signature|x-signature|x-webhook-secret|cron_secret)$/i;
@@ -37,7 +38,7 @@ function parseFile(file: SourceFile, cache: AstCache): t.File | null {
 
 const directives = (body: { directives?: t.Directive[] }) => (body.directives ?? []).map(d => d.value.value);
 
-function calleeName(callee: t.Node): string | null {
+export function calleeName(callee: t.Node): string | null {
   if (callee.type === 'Identifier') return callee.name;
   if (callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression') {
     const p = callee.property;
@@ -66,21 +67,39 @@ function signals(path: NodePath): Signals {
   return s;
 }
 
+const WRITE = /^(insert|update|upsert|delete|create|deleteMany|updateMany|createMany)$/;
+const DATABASE = /^(db|prisma|supabase\w*|knex|tx|trx)$/i;
+
+/** `db.user.delete(...)` or `supabase.from("x").insert(...)`: a write that starts at a database. */
+function writesToDatabase(path: NodePath): boolean {
+  let found = false;
+  path.traverse({
+    CallExpression(p) {
+      if (p.node.callee.type !== 'MemberExpression' || !WRITE.test(calleeName(p.node.callee) ?? '')) return;
+      let at: t.Node = p.node.callee;
+      while (at.type === 'MemberExpression' || at.type === 'CallExpression') at = at.type === 'CallExpression' ? at.callee : at.object;
+      if (at.type === 'Identifier' && DATABASE.test(at.name)) found = true;
+    },
+  });
+  return found;
+}
+
 /** Auth helpers wrapping a handler: `export const POST = withAuth(async () => ...)`. */
 function wrappedByAuth(init: t.Node | null | undefined): boolean {
   return !!init && init.type === 'CallExpression' && AUTH_CALL.test(calleeName(init.callee) ?? '');
 }
 
-function forEachFile(ctx: ScanContext, cb: (file: SourceFile, ast: t.File) => void): void {
+export function forEachFile(ctx: ScanContext, cb: (file: SourceFile, ast: t.File) => void): void {
   const cache: AstCache = (ctx as ScanContext & { __ast?: AstCache }).__ast ??= new Map();
   for (const file of ctx.files) {
     if (!isCode(file.path) || isTestPath(file.path)) continue;
     const ast = parseFile(file, cache);
     if (ast) cb(file, ast);
+    else if (!ctx.unread.includes(file.path)) ctx.unread.push(file.path);
   }
 }
 
-const lineOf = (n: t.Node) => n.loc?.start.line ?? 0;
+export const lineOf = (n: t.Node) => n.loc?.start.line ?? 0;
 
 const isProcessEnv = (n: t.Node | null | undefined) =>
   n?.type === 'MemberExpression' && n.object.type === 'Identifier' && n.object.name === 'process' && n.property.type === 'Identifier' && n.property.name === 'env';
@@ -134,17 +153,27 @@ function isMiddleware(ctx: ScanContext, path: string): boolean {
 const unauthenticatedRoute: Rule = {
   id: 'nextjs/unauthenticated-route',
   severity: 'high',
-  description: 'App Router route.ts handlers for POST/PUT/PATCH/DELETE with no visible auth or signature check.',
+  description: 'Route handlers for POST/PUT/PATCH/DELETE, and pages/api handlers that write data, with no visible auth or signature check.',
   run(ctx) {
     const out: Finding[] = [];
     const middlewareAuth = ctx.files.find(f => isMiddleware(ctx, f.path) && /\b(auth|getToken|getSession|clerkMiddleware|withAuth|updateSession|getUser)\b/.test(f.content))?.path;
     forEachFile(ctx, (file, ast) => {
-      if (!ROUTE_FILE.test(file.path)) return;
+      if (!ROUTE_FILE.test(file.path) && !API_FILE.test(file.path)) return;
       const report = (method: string, node: t.Node) => out.push({
         ruleId: 'nextjs/unauthenticated-route', severity: middlewareAuth ? 'medium' : 'high', file: file.path, line: lineOf(node),
         message: `${method} handler performs no auth, session or signature check${middlewareAuth ? ` (${middlewareAuth} may cover it; verify the matcher)` : ''}; anyone can call it.`,
         fix: 'Check the session first (e.g. const user = await auth(); if (!user) return new Response(null, { status: 401 })), or verify the webhook signature.',
       });
+      if (API_FILE.test(file.path)) {
+        // One function answers every method here, so only a write shows that it changes something.
+        traverse(ast, {
+          ExportDefaultDeclaration(p) {
+            const wrapped = p.node.declaration.type === 'CallExpression' && wrappedByAuth(p.node.declaration);
+            if (!wrapped && writesToDatabase(p.parentPath) && !signals(p.parentPath).auth) report('API', p.node);
+          },
+        });
+        return;
+      }
       traverse(ast, {
         ExportNamedDeclaration(p) {
           const decl = p.get('declaration');
@@ -223,6 +252,13 @@ const unauthenticatedAction: Rule = {
   },
 };
 
+/** HTML that is written out in the code, or cleaned by a sanitizer. */
+export function isSafeHtml(html: t.Node): boolean {
+  if (html.type === 'StringLiteral' || (html.type === 'TemplateLiteral' && html.expressions.length === 0)) return true;
+  if (html.type !== 'CallExpression') return false;
+  return SANITIZER.test(calleeName(html.callee) ?? '') || (html.callee.type === 'MemberExpression' && html.callee.object.type === 'Identifier' && SANITIZER.test(html.callee.object.name));
+}
+
 const dangerousHtml: Rule = {
   id: 'nextjs/dangerous-html',
   severity: 'high',
@@ -240,9 +276,7 @@ const dangerousHtml: Rule = {
             const prop = expr.properties.find((q): q is t.ObjectProperty => q.type === 'ObjectProperty' && ((q.key.type === 'Identifier' && q.key.name === '__html') || (q.key.type === 'StringLiteral' && q.key.value === '__html')));
             html = prop?.value ?? null;
           }
-          if (html && (html.type === 'StringLiteral' || (html.type === 'TemplateLiteral' && html.expressions.length === 0))) return;
-          if (html?.type === 'CallExpression' && SANITIZER.test(calleeName(html.callee) ?? '')) return;
-          if (html?.type === 'CallExpression' && html.callee.type === 'MemberExpression' && html.callee.object.type === 'Identifier' && SANITIZER.test(html.callee.object.name)) return;
+          if (html && isSafeHtml(html)) return;
           out.push({
             ruleId: 'nextjs/dangerous-html', severity: 'high', file: file.path, line: lineOf(p.node),
             message: 'dangerouslySetInnerHTML renders dynamic HTML without sanitization (XSS).',

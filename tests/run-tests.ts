@@ -1,7 +1,7 @@
 // Fixture + false-positive tests. Run after `npm run build`: node --test tests/run-tests.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -266,9 +266,196 @@ test('the report names files that are too large to scan', async () => {
 
 test('maxFindings lists as many findings as asked for', () => {
   const finding = (i: number) => ({ ruleId: 'x/y', severity: 'high' as const, file: `f${i}.ts`, line: 1, message: 'm'.repeat(120), fix: 'f'.repeat(80) });
-  const r = { root: '', filesScanned: 1, findings: Array.from({ length: 100 }, (_, i) => finding(i)), suppressed: 0, tooLarge: [], durationMs: 1 };
+  const r = { root: '', filesScanned: 1, findings: Array.from({ length: 100 }, (_, i) => finding(i)), suppressed: 0, tooLarge: [], unread: [], failedRules: [], durationMs: 1 };
   const shown = (max?: number) => formatReport(r, max).match(/^- \[/gm)!.length;
   assert.equal(shown(100), 100);
   assert.equal(shown(5), 5);
   assert.ok(shown() < 25, 'the default stays compact');
+});
+
+test('an audit with a crashed rule does not pass', async () => {
+  const crash = { id: 'x/crash', severity: 'high' as const, description: '', run() { throw new Error('boom'); } };
+  const fine = { ...crash, id: 'x/fine', run: () => [] };
+  const dir = stage('clean', '.env\n');
+  const text = formatReport(await runAudit(dir, { rules: [crash, fine] }));
+  assert.match(text, /^safeship audit: REVIEW$/m);
+  assert.match(text, /^Not checked, because the rule crashed: x\/crash$/m);
+  assert.match(formatReport(await runAudit(dir, { rules: [fine] })), /^safeship audit: PASS$/m);
+});
+
+test('the report names files that could not be parsed', async () => {
+  const text = formatReport(await audit({ 'broken.ts': 'export async function POST( { ### broken', 'fine.ts': 'export const a = 1;\n' }));
+  assert.match(text, /^safeship audit: REVIEW$/m);
+  assert.match(text, /^Not fully checked, could not be read or parsed: broken\.ts$/m);
+  assert.match(formatReport(await audit({ 'fine.ts': 'export const a = 1;\n' })), /^safeship audit: PASS$/m);
+});
+
+test('the new Supabase secret keys are found, and publishable ones are fine', async () => {
+  const key = (kind: string) => 'sb' + `_${kind}_` + SECRET.slice(0, 22) + '_a1B2c3D4';
+  const r = await audit({ 'a.ts': `createClient(url, "${key('secret')}");\ncreateClient(url, "${key('publishable')}");\n` });
+  assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.ts:1']);
+});
+
+test('npm, SendGrid, Hugging Face and webhook keys are found', async () => {
+  const of = (length: number) => SECRET.repeat(3).slice(0, length);
+  const keys = ['npm' + '_' + of(36), 'SG' + '.' + of(22) + '.' + of(43), 'hf' + '_' + of(34), 'whsec' + '_' + of(32)];
+  const names = ['npm_config_registry', 'SG.short.name', 'hf_hub_download', 'whsec_test'];
+  const lines = (list: string[]) => list.map(x => `use("${x}");\n`).join('');
+  const r = await audit({ 'a.ts': lines(keys), 'b.ts': lines(names) });
+  assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.ts:1', 'a.ts:2', 'a.ts:3', 'a.ts:4']);
+});
+
+test('provider keys are found in JSON and YAML', async () => {
+  const stripe = 'sk' + '_live_' + SECRET, google = 'AI' + 'za' + SECRET + SECRET.slice(0, 11);
+  const r = await audit({
+    'config/a.json': `{\n  "key": "${stripe}"\n}\n`,
+    'b.yml': `env:\n  KEY: ${stripe}\n`,
+    'c.json': `{ "apiToken": "${SECRET}" }\n`,
+    'package-lock.json': `{ "key": "${stripe}" }\n`,
+    'android/google-services.json': `{ "current_key": "${google}" }\n`,
+    'd.json': `{ "current_key": "${google}" }\n`,
+  });
+  assert.deepEqual(found(r, 'secrets/hardcoded-key').sort(), ['b.yml:2', 'config/a.json:2', 'd.json:1']);
+});
+
+test('secrets are found in Vue, Svelte and Astro components', async () => {
+  const r = await audit({
+    'a.vue': `<template><p>Don't</p></template>\n<script setup>\nconst apiSecret = "${SECRET}";\n</script>\n`,
+    'b.svelte': '<script>\n  const key = import.meta.env.VITE_STRIPE_SECRET;\n</script>\n',
+    'c.astro': `---\n// const apiSecret = "${SECRET}";\nconst title = "Hello";\n---\n<h1>{title}</h1>\n`,
+  });
+  assert.deepEqual(r.findings.map(f => `${f.ruleId} ${f.file}:${f.line}`), ['secrets/public-env-secret b.svelte:2', 'secrets/hardcoded-key a.vue:3']);
+  assert.deepEqual(r.unread, []);
+});
+
+test('os.system is recognized under imported names', async () => {
+  const r = await audit({
+    'a.py': 'from os import path, system, popen as p\nsystem(cmd)\np(cmd)\nmodel.system(cmd)\n',
+    'b.py': 'import os as o\no.system(cmd)\n',
+    'c.py': 'def system(cmd):\n    pass\nsystem(cmd)\n',
+  });
+  assert.deepEqual(found(r, 'python/shell-injection'), ['a.py:2', 'a.py:3', 'b.py:2']);
+});
+
+test('unsafe YAML and pickle loading is found', async () => {
+  const r = await audit({
+    'a.py': 'import yaml\nyaml.load(data)\nyaml.load(data, Loader=yaml.SafeLoader)\nyaml.safe_load(data)\nyaml.load(data, Loader=yaml.Loader)\n',
+    'b.py': 'from pickle import loads\nloads(body)\njson.loads(body)\n',
+    'c.py': 'json.load(file)\nmodel.load(path)\n',
+  });
+  assert.deepEqual(found(r, 'python/unsafe-deserialization'), ['a.py:2', 'a.py:5', 'b.py:2']);
+  assert.equal(r.findings.find(f => f.file === 'b.py')?.severity, 'medium');
+});
+
+test('SQL with pasted values is found, and parameters are fine', async () => {
+  const lines = [
+    'cur.execute(f"select * from users where id = {uid}")',
+    'cur.execute("select * from users where id = %s" % uid)',
+    'cur.execute("delete from users where id = " + uid)',
+    'await session.execute(text(f"""\n  update users set name = \'{name}\'"""))',
+    'cur.execute("select {} from users".format(column))',
+  ];
+  const fine = [
+    'cur.execute("select * from users where id = %s", (uid,))',
+    'cur.execute(f"select * from users where id in ({placeholders})", ids)',
+    'cur.execute("select 1")',
+    'cur.execute(query)',
+    'job.execute(f"run {name}")',
+  ];
+  const r = await audit({ 'a.py': lines.join('\n') + '\n', 'b.py': fine.join('\n') + '\n' });
+  assert.deepEqual(found(r, 'python/sql-injection'), ['a.py:1', 'a.py:2', 'a.py:3', 'a.py:4', 'a.py:6']);
+});
+
+test('requests without a certificate check are found', async () => {
+  const r = await audit({ 'a.py': [
+    'requests.get(url, verify=False)',
+    'httpx.AsyncClient(timeout=5, verify=False)',
+    'session.verify = False',
+    'requests.get(url, verify="ca.pem")',
+    'def check(token, verify=False): pass',
+  ].join('\n') });
+  assert.deepEqual(found(r, 'python/tls-verify-off'), ['a.py:1', 'a.py:2', 'a.py:3']);
+});
+
+test('eval and new Function are found in JavaScript', async () => {
+  const r = await audit({ 'a.ts': [
+    'eval(body.code);',
+    'new Function("a", source);',
+    'eval("1 + 1");',
+    'new Function("return this");',
+    'model.eval(input);',
+  ].join('\n'), 'b.ts': 'function eval2(x) {}\neval2(input);\n' });
+  assert.deepEqual(found(r, 'javascript/eval'), ['a.ts:1', 'a.ts:2']);
+});
+
+test('shell commands with pasted values are found in JavaScript', async () => {
+  const r = await audit({
+    'a.ts': 'import { exec, execSync as run, execFile } from "node:child_process";\nexec(`ls ${dir}`);\nrun("ls " + dir);\nrun("ls " + "-l");\nexec("ls");\nexecFile("ls", [`${dir}`]);\n',
+    'b.js': 'const cp = require("child_process");\nconst { exec } = require("child_process");\ncp.exec(`ls ${dir}`);\nexec("ls " + dir + " -l");\n',
+    'c.ts': 'import { exec } from "child_process";\nimport { promisify } from "util";\nconst run = promisify(exec);\nawait run(`ls ${dir}`);\n',
+    'd.ts': 'pattern.exec(`${text}`);\ndb.exec(`select ${x}`);\nexec(`ls ${dir}`);\n',
+  });
+  assert.deepEqual(found(r, 'javascript/shell-injection'), ['a.ts:2', 'a.ts:3', 'b.js:3', 'b.js:4', 'c.ts:4']);
+});
+
+test('innerHTML with changing HTML is found', async () => {
+  const r = await audit({ 'a.ts': [
+    'const icon = "<svg></svg>";',
+    'el.innerHTML = location.hash;',
+    'el.innerHTML += `<b>${name}</b>`;',
+    'el.insertAdjacentHTML("beforeend", html);',
+    'el.innerHTML = "";',
+    'el.innerHTML = icon;',
+    'el.innerHTML = DOMPurify.sanitize(html);',
+    'el.textContent = name;',
+    'const old = el.innerHTML;',
+  ].join('\n') });
+  assert.deepEqual(found(r, 'javascript/inner-html'), ['a.ts:2', 'a.ts:3', 'a.ts:4']);
+});
+
+test('pages/api handlers that write without a check are found', async () => {
+  const write = 'await prisma.user.delete({ where: { id: req.query.id } });';
+  const r = await audit({
+    'pages/api/a.ts': `export default async function handler(req, res) {\n  ${write}\n}\n`,
+    'src/pages/api/b.js': 'const handler = async (req, res) => { await supabase.from("x").insert(req.body); };\nexport default handler;\n',
+    'pages/api/c.ts': `export default async function handler(req, res) {\n  const session = await getServerSession(req, res);\n  ${write}\n}\n`,
+    'pages/api/d.ts': 'export default async function handler(req, res) { res.json(await prisma.user.findMany()); }\n',
+    'pages/api/e.ts': `export default withAuth(async (req, res) => { ${write} });\n`,
+    'pages/api/f.ts': 'export default function handler(req, res) { res.json(createHash("sha1").update(req.body).digest()); }\n',
+    'lib/api/g.ts': `export default async function handler(req, res) { ${write} }\n`,
+  });
+  assert.deepEqual(found(r, 'nextjs/unauthenticated-route'), ['pages/api/a.ts:1', 'src/pages/api/b.js:2']);
+});
+
+test('security definer functions need a fixed search_path', async () => {
+  const make = (more: string) => `create or replace function f(a int) returns void language sql ${more} as $$ select 1; select 2; $$;\n`;
+  const definer = async (files: Record<string, string>) => found(await audit(files), 'supabase/definer-search-path');
+  assert.deepEqual(await definer({ 'a.sql': 'select 1;\n' + make('security definer') }), ['a.sql:2']);
+  assert.deepEqual(await definer({ 'a.sql': make("security definer set search_path = ''") }), []);
+  assert.deepEqual(await definer({ 'a.sql': make('security invoker') }), []);
+  assert.deepEqual(await definer({ 'a.sql': 'create function g() returns void language sql as $$ select 1; $$ security definer;\n' }), ['a.sql:1']);
+  assert.deepEqual(await definer({ '1.sql': make('security definer'), '2.sql': "alter function public.f(int) set search_path = '';\n" }), []);
+  assert.deepEqual(await definer({ '1.sql': make('security definer'), '2.sql': make("security definer set search_path = ''") }), []);
+  assert.deepEqual(await definer({ '1.sql': make("security definer set search_path = ''"), '2.sql': make('security definer') }), ['2.sql:1']);
+});
+
+test('public views need security_invoker', async () => {
+  const views = async (files: Record<string, string>) => found(await audit(files), 'supabase/view-bypasses-rls');
+  assert.deepEqual(await views({ 'a.sql': 'create view v as select * from users;\n' }), ['a.sql:1']);
+  assert.deepEqual(await views({ 'a.sql': 'create or replace view public.v with (security_invoker = true) as select 1;\n' }), []);
+  assert.deepEqual(await views({ 'a.sql': 'create view v with (security_invoker=on, security_barrier) as select 1;\n' }), []);
+  assert.deepEqual(await views({ 'a.sql': 'create view v with (security_invoker = false) as select 1;\n' }), ['a.sql:1']);
+  assert.deepEqual(await views({ 'a.sql': 'create view private.v as select 1;\ncreate temp view t as select 1;\n' }), []);
+  assert.deepEqual(await views({ '1.sql': 'create view v as select 1;\n', '2.sql': 'alter view v set (security_invoker = true);\n' }), []);
+  assert.deepEqual(await views({ '1.sql': 'create view v as select 1;\n', '2.sql': 'alter view v set (security_invoker = false);\n' }), ['1.sql:1']);
+  assert.deepEqual(await views({ '1.sql': 'create view v as select 1;\n', '2.sql': 'drop view if exists v;\n' }), []);
+});
+
+test('the server tells the version of the package', () => {
+  const root = join(import.meta.dirname, '..');
+  const params = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } };
+  const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params }) + '\n';
+  const out = execFileSync(process.execPath, [join(root, 'dist/index.js')], { input, encoding: 'utf8', timeout: 10_000, stdio: ['pipe', 'pipe', 'ignore'] });
+  const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  assert.equal(JSON.parse(out.split('\n')[0]!).result.serverInfo.version, version);
 });

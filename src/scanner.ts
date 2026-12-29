@@ -7,9 +7,11 @@ import type { ScanContext, SourceFile } from './types.js';
 export const DEFAULT_IGNORES = [
   '**/node_modules/**', '**/.next/**', '**/.git/**', '**/dist/**', '**/build/**',
   '**/.venv/**', '**/venv/**', '**/__pycache__/**', '**/.turbo/**', '**/coverage/**', '**/out/**',
+  // Long, and written by a tool.
+  '**/package-lock.json', '**/pnpm-lock.yaml', '**/.cache/**',
 ];
 
-const PATTERNS = ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,py,sql}', '**/.env', '**/.env.*', '**/*.env'];
+const PATTERNS = ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,py,sql,json,yml,yaml,vue,svelte,astro}', '**/.env', '**/.env.*', '**/*.env'];
 const MAX_FILE_BYTES = 1_000_000;
 
 export interface IgnoreConfig {
@@ -50,6 +52,7 @@ export async function buildContext(rootInput: string): Promise<{ ctx: ScanContex
   const paths = await glob(PATTERNS, { cwd: root, dot: true, ignore: [...DEFAULT_IGNORES, ...ignore.paths], onlyFiles: true });
   const files: SourceFile[] = [];
   const tooLarge: string[] = [];
+  const unread: string[] = [];
   for (const rel of paths.sort()) {
     const absPath = join(root, rel);
     try {
@@ -57,10 +60,10 @@ export async function buildContext(rootInput: string): Promise<{ ctx: ScanContex
       const content = readFileSync(absPath, 'utf8');
       files.push({ path: rel, absPath, content, lines: content.split(/\r?\n/) });
     } catch {
-      // Unreadable file: skip silently.
+      unread.push(rel);
     }
   }
-  return { ctx: { root, files, gitTracked: gitTrackedFiles(root), tooLarge }, ignore };
+  return { ctx: { root, files, gitTracked: gitTrackedFiles(root), tooLarge, unread }, ignore };
 }
 
 const INLINE = /safeship-ignore(?!-file)(?:[ \t:]+([\w\-/, \t]+))?/;

@@ -81,28 +81,36 @@ safeship audit: BLOCK DEPLOY
 - [HIGH] app/api/posts/route.ts:7 nextjs/unauthenticated-route: POST handler has no auth check. Fix: verify the session before handling the request.
 ```
 
-The verdict is `BLOCK DEPLOY` when any critical or high finding exists, `REVIEW` when only medium or low findings exist, and `PASS` otherwise.
+The verdict is `BLOCK DEPLOY` when any critical or high finding exists, `REVIEW` when only medium or low findings exist or something could not be checked, and `PASS` otherwise.
 
 ## Rules
 
 | Rule | Severity | Detects |
 | --- | --- | --- |
-| `secrets/hardcoded-key` | Critical / High | Provider API keys, private keys, Supabase `service_role` JWTs, high-entropy secrets in source |
+| `secrets/hardcoded-key` | Critical / High | Provider API keys, private keys, Supabase secret keys and `service_role` JWTs, high-entropy secrets in source |
 | `secrets/public-env-secret` | Critical | Secrets exposed via `NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_` |
 | `secrets/env-tracked` | Critical | `.env` files committed to git |
 | `secrets/env-example-drift` | Low / High | Keys missing from `.env.example`; real values inside it |
 | `nextjs/client-secret-env` | Critical / Medium | `"use client"` files reading non-public `process.env` variables |
-| `nextjs/unauthenticated-route` | High | `route.ts` POST/PUT/PATCH/DELETE handlers without an auth or signature check |
+| `nextjs/unauthenticated-route` | High | `route.ts` POST/PUT/PATCH/DELETE handlers, and `pages/api` handlers that write data, without an auth or signature check |
 | `nextjs/unauthenticated-server-action` | High / Medium | `"use server"` actions without an auth check |
 | `nextjs/dangerous-html` | High | `dangerouslySetInnerHTML` with unsanitized dynamic content |
+| `javascript/eval` | High | `eval()` / `new Function()` on text that is not fixed |
+| `javascript/shell-injection` | High | `exec()` / `execSync()` with values pasted into the command |
+| `javascript/inner-html` | Medium | `innerHTML`, `outerHTML` or `insertAdjacentHTML` with HTML that is not fixed or sanitized |
 | `supabase/rls-missing` | Critical | Public tables without row level security, or RLS disabled |
 | `supabase/permissive-policy` | High | Write policies using `USING (true)` / `WITH CHECK (true)` |
+| `supabase/definer-search-path` | Medium | `SECURITY DEFINER` functions without a fixed `search_path` |
+| `supabase/view-bypasses-rls` | Medium | Public views without `security_invoker`, which skip row level security |
 | `supabase/service-role-client` | Critical | `service_role` referenced in client-side code |
 | `fastapi/cors-wildcard-credentials` | High | `"*"` in `allow_origins` combined with `allow_credentials=True` |
 | `python/shell-injection` | High | `shell=True`, `os.system`, `os.popen`, `create_subprocess_shell` |
 | `python/eval-exec` | High | `eval()` / `exec()` on non-literal input |
+| `python/unsafe-deserialization` | High / Medium | `yaml.load` without a safe loader, `pickle.load` |
+| `python/sql-injection` | High | SQL built with an f-string, `%`, `+` or `.format()` inside `execute()` |
+| `python/tls-verify-off` | High | `verify=False` and unverified SSL contexts |
 
-Scanned: `.ts .tsx .mts .cts .js .jsx .mjs .cjs .py .sql` and `.env*` files. Skipped: `node_modules`, `.next`, `.git`, `dist`, `build`, `.venv`, `venv`, `__pycache__`, `.turbo`, `coverage`, `out`. Files over 1 MB are not scanned either, and the report names them.
+Scanned: `.ts .tsx .mts .cts .js .jsx .mjs .cjs .py .sql` and `.env*` files. `.json .yml .yaml` files are only searched for provider keys, without lock files, and `.vue .svelte .astro` files only for secrets. Skipped: `node_modules`, `.next`, `.git`, `dist`, `build`, `.venv`, `venv`, `__pycache__`, `.turbo`, `coverage`, `out`, `.cache`. Files over 1 MB are not scanned either, and the report names them.
 
 ## Suppressing findings
 

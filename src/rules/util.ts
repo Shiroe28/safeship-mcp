@@ -3,6 +3,10 @@ import type { SourceFile } from '../types.js';
 export const isEnvFile = (p: string) => /(^|\/)(\.env(\.[\w.-]+)?|[\w.-]+\.env)$/.test(p);
 export const isEnvTemplate = (p: string) => /\.(example|sample|template|dist|defaults)$/.test(p);
 export const isCode = (p: string) => /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(p);
+/** Components with markup and code in one file. They cannot be parsed as JavaScript. */
+export const isComponent = (p: string) => /\.(vue|svelte|astro)$/.test(p);
+/** Settings files, which are only searched for keys with a known format. */
+export const isConfig = (p: string) => /\.(json|ya?ml)$/.test(p);
 export const isPython = (p: string) => p.endsWith('.py');
 export const isTestPath = (p: string) => /(^|\/)(tests?|__tests__|__mocks__|fixtures|e2e)\/|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[\w]+\.py$/.test(p);
 
