@@ -397,3 +397,18 @@ test('shell commands with pasted values are found in JavaScript', async () => {
   });
   assert.deepEqual(found(r, 'javascript/shell-injection'), ['a.ts:2', 'a.ts:3', 'b.js:3', 'b.js:4', 'c.ts:4']);
 });
+
+test('innerHTML with changing HTML is found', async () => {
+  const r = await audit({ 'a.ts': [
+    'const icon = "<svg></svg>";',
+    'el.innerHTML = location.hash;',
+    'el.innerHTML += `<b>${name}</b>`;',
+    'el.insertAdjacentHTML("beforeend", html);',
+    'el.innerHTML = "";',
+    'el.innerHTML = icon;',
+    'el.innerHTML = DOMPurify.sanitize(html);',
+    'el.textContent = name;',
+    'const old = el.innerHTML;',
+  ].join('\n') });
+  assert.deepEqual(found(r, 'javascript/inner-html'), ['a.ts:2', 'a.ts:3', 'a.ts:4']);
+});

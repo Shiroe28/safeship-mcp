@@ -1,7 +1,7 @@
 import traverse, { type NodePath } from '@babel/traverse';
 import type * as t from '@babel/types';
 import type { Finding, Rule } from '../types.js';
-import { calleeName, forEachFile, lineOf } from './nextjs.js';
+import { calleeName, forEachFile, isSafeHtml, lineOf } from './nextjs.js';
 
 /** Text that is written out in the code, so nobody can change it. */
 const isFixedText = (n: t.Node | null | undefined) =>
@@ -96,4 +96,37 @@ const shellCommand: Rule = {
   },
 };
 
-export const javascriptRules: Rule[] = [evalCall, shellCommand];
+const innerHtml: Rule = {
+  id: 'javascript/inner-html',
+  severity: 'medium',
+  description: 'innerHTML, outerHTML or insertAdjacentHTML with HTML that is not fixed or cleaned (XSS).',
+  run(ctx) {
+    const out: Finding[] = [];
+    forEachFile(ctx, (file, ast) => {
+      const check = (p: NodePath, html: t.Node | undefined, name: string) => {
+        if (!html || isSafeHtml(html)) return;
+        if (html.type === 'Identifier') {
+          const from = p.scope.getBinding(html.name);
+          if (from?.constant && from.path.isVariableDeclarator() && from.path.node.init && isSafeHtml(from.path.node.init)) return;
+        }
+        out.push({
+          ruleId: 'javascript/inner-html', severity: 'medium', file: file.path, line: lineOf(p.node),
+          message: `${name} turns text into HTML, so a value from a user can run scripts (XSS).`,
+          fix: 'Use textContent for text, or clean the HTML with DOMPurify.sanitize(...) first.',
+        });
+      };
+      traverse(ast, {
+        AssignmentExpression(p) {
+          const name = p.node.left.type === 'MemberExpression' ? calleeName(p.node.left) : null;
+          if (name === 'innerHTML' || name === 'outerHTML') check(p, p.node.right, name);
+        },
+        CallExpression(p) {
+          if (p.node.callee.type === 'MemberExpression' && calleeName(p.node.callee) === 'insertAdjacentHTML') check(p, p.node.arguments[1], 'insertAdjacentHTML');
+        },
+      });
+    });
+    return out;
+  },
+};
+
+export const javascriptRules: Rule[] = [evalCall, shellCommand, innerHtml];

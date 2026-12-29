@@ -224,6 +224,13 @@ const unauthenticatedAction: Rule = {
   },
 };
 
+/** HTML that is written out in the code, or cleaned by a sanitizer. */
+export function isSafeHtml(html: t.Node): boolean {
+  if (html.type === 'StringLiteral' || (html.type === 'TemplateLiteral' && html.expressions.length === 0)) return true;
+  if (html.type !== 'CallExpression') return false;
+  return SANITIZER.test(calleeName(html.callee) ?? '') || (html.callee.type === 'MemberExpression' && html.callee.object.type === 'Identifier' && SANITIZER.test(html.callee.object.name));
+}
+
 const dangerousHtml: Rule = {
   id: 'nextjs/dangerous-html',
   severity: 'high',
@@ -241,9 +248,7 @@ const dangerousHtml: Rule = {
             const prop = expr.properties.find((q): q is t.ObjectProperty => q.type === 'ObjectProperty' && ((q.key.type === 'Identifier' && q.key.name === '__html') || (q.key.type === 'StringLiteral' && q.key.value === '__html')));
             html = prop?.value ?? null;
           }
-          if (html && (html.type === 'StringLiteral' || (html.type === 'TemplateLiteral' && html.expressions.length === 0))) return;
-          if (html?.type === 'CallExpression' && SANITIZER.test(calleeName(html.callee) ?? '')) return;
-          if (html?.type === 'CallExpression' && html.callee.type === 'MemberExpression' && html.callee.object.type === 'Identifier' && SANITIZER.test(html.callee.object.name)) return;
+          if (html && isSafeHtml(html)) return;
           out.push({
             ruleId: 'nextjs/dangerous-html', severity: 'high', file: file.path, line: lineOf(p.node),
             message: 'dangerouslySetInnerHTML renders dynamic HTML without sanitization (XSS).',
