@@ -29,11 +29,12 @@ export const PLACEHOLDER = /^(x+|\*+|\.+|<.*>|\$\{.*\}|your[_-]?.*|changeme|chan
 
 /** Strings come first, so a comment sign inside one (`"src/*.ts"`) starts nothing. */
 const JS_TOKENS = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\*[\s\S]*?\*\/|(?<![:\\])\/\/[^\n]*/g;
+const PY_TOKENS = /("{3}|'{3})[\s\S]*?\1|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#[^\n]*/g;
 
 /** Blanks out comments and leaves offsets intact, so regexes do not match commented-out code. */
 export function stripComments(content: string, lang: 'js' | 'py' | 'sql'): string {
   const blank = (s: string) => s.replace(/[^\n]/g, ' ');
-  if (lang === 'py') return content.replace(/(^|[^'"\w])#[^\n]*/g, (m, pre: string) => pre + blank(m.slice(pre.length)));
+  if (lang === 'py') return content.replace(PY_TOKENS, m => (m.startsWith('#') ? blank(m) : m));
   if (lang === 'sql') return content.replace(/--[^\n]*/g, blank).replace(/\/\*[\s\S]*?\*\//g, blank);
   return content.replace(JS_TOKENS, m => (/^\/[/*]/.test(m) ? blank(m) : m));
 }

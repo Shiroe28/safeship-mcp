@@ -162,3 +162,9 @@ test('JavaScript comments are blanked and strings are kept', () => {
   assert.equal(stripComments('<a>https://example.com</a>', 'js'), '<a>https://example.com</a>');
   assert.equal(stripComments('/* a\nb */', 'js'), '    \n    ');
 });
+
+test('a # inside a Python string hides nothing', async () => {
+  const r = await audit({ 'a.py': 'log("task #1"); subprocess.run(cmd, shell=True)\n# subprocess.run(cmd, shell=True)\n' });
+  assert.deepEqual(found(r, 'python/shell-injection'), ['a.py:1']);
+  assert.equal(stripComments('x = 1# note', 'py'), 'x = 1' + ' '.repeat(6));
+});
