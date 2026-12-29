@@ -6,7 +6,8 @@ const TABLE_NAME = String.raw`(?:(${IDENT})\s*\.\s*)?(${IDENT})`;
 const CREATE_TABLE = new RegExp(String.raw`\bcreate\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?${TABLE_NAME}`, 'gi');
 const ENABLE_RLS = new RegExp(String.raw`\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?${TABLE_NAME}\s+enable\s+row\s+level\s+security`, 'gi');
 const DISABLE_RLS = new RegExp(String.raw`\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?${TABLE_NAME}\s+disable\s+row\s+level\s+security`, 'gi');
-const PERMISSIVE_POLICY = /\bcreate\s+policy\s+("[^"]+"|\w+)\s+on\s+([\w."]+)[\s\S]*?(?:using|with\s+check)\s*\(\s*true\s*\)[\s\S]*?;/gi;
+// [^;] keeps a match inside one statement.
+const PERMISSIVE_POLICY = /\bcreate\s+policy\s+("[^"]+"|\w+)\s+on\s+([\w."]+)[^;]*?(?:using|with\s+check)\s*\(\s*true\s*\)[^;]*/gi;
 
 const norm = (s: string | undefined) => (s ?? '').replace(/"/g, '').toLowerCase();
 const isExposedSchema = (schema: string) => schema === '' || schema === 'public';
