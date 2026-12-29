@@ -266,7 +266,7 @@ test('the report names files that are too large to scan', async () => {
 
 test('maxFindings lists as many findings as asked for', () => {
   const finding = (i: number) => ({ ruleId: 'x/y', severity: 'high' as const, file: `f${i}.ts`, line: 1, message: 'm'.repeat(120), fix: 'f'.repeat(80) });
-  const r = { root: '', filesScanned: 1, findings: Array.from({ length: 100 }, (_, i) => finding(i)), suppressed: 0, tooLarge: [], failedRules: [], durationMs: 1 };
+  const r = { root: '', filesScanned: 1, findings: Array.from({ length: 100 }, (_, i) => finding(i)), suppressed: 0, tooLarge: [], unread: [], failedRules: [], durationMs: 1 };
   const shown = (max?: number) => formatReport(r, max).match(/^- \[/gm)!.length;
   assert.equal(shown(100), 100);
   assert.equal(shown(5), 5);
@@ -281,4 +281,11 @@ test('an audit with a crashed rule does not pass', async () => {
   assert.match(text, /^safeship audit: REVIEW$/m);
   assert.match(text, /^Not checked, because the rule crashed: x\/crash$/m);
   assert.match(formatReport(await runAudit(dir, { rules: [fine] })), /^safeship audit: PASS$/m);
+});
+
+test('the report names files that could not be parsed', async () => {
+  const text = formatReport(await audit({ 'broken.ts': 'export async function POST( { ### broken', 'fine.ts': 'export const a = 1;\n' }));
+  assert.match(text, /^safeship audit: REVIEW$/m);
+  assert.match(text, /^Not fully checked, could not be read or parsed: broken\.ts$/m);
+  assert.match(formatReport(await audit({ 'fine.ts': 'export const a = 1;\n' })), /^safeship audit: PASS$/m);
 });

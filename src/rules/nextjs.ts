@@ -77,6 +77,7 @@ function forEachFile(ctx: ScanContext, cb: (file: SourceFile, ast: t.File) => vo
     if (!isCode(file.path) || isTestPath(file.path)) continue;
     const ast = parseFile(file, cache);
     if (ast) cb(file, ast);
+    else if (!ctx.unread.includes(file.path)) ctx.unread.push(file.path);
   }
 }
 
