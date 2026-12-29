@@ -295,3 +295,12 @@ test('the new Supabase secret keys are found, and publishable ones are fine', as
   const r = await audit({ 'a.ts': `createClient(url, "${key('secret')}");\ncreateClient(url, "${key('publishable')}");\n` });
   assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.ts:1']);
 });
+
+test('npm, SendGrid, Hugging Face and webhook keys are found', async () => {
+  const of = (length: number) => SECRET.repeat(3).slice(0, length);
+  const keys = ['npm' + '_' + of(36), 'SG' + '.' + of(22) + '.' + of(43), 'hf' + '_' + of(34), 'whsec' + '_' + of(32)];
+  const names = ['npm_config_registry', 'SG.short.name', 'hf_hub_download', 'whsec_test'];
+  const lines = (list: string[]) => list.map(x => `use("${x}");\n`).join('');
+  const r = await audit({ 'a.ts': lines(keys), 'b.ts': lines(names) });
+  assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.ts:1', 'a.ts:2', 'a.ts:3', 'a.ts:4']);
+});
