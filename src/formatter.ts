@@ -1,7 +1,8 @@
 import type { AuditReport, Finding, Severity } from './types.js';
 
 const TAG: Record<Severity, string> = { critical: 'CRIT', high: 'HIGH', medium: 'MED', low: 'LOW' };
-/** ~4 chars per token; keep the whole report under ~800 tokens. */
+const DEFAULT_FINDINGS = 25;
+/** ~4 chars per token; keep the whole report under ~800 tokens, unless the caller asks for a number of findings. */
 const CHAR_BUDGET = 3000;
 
 function line(f: Finding): string {
@@ -9,8 +10,8 @@ function line(f: Finding): string {
   return `- [${TAG[f.severity]}] ${loc} ${f.ruleId}: ${f.message} Fix: ${f.fix}`;
 }
 
-/** Compact, LLM-oriented report. Highest severity first, truncated to a fixed character budget. */
-export function formatReport(r: AuditReport, maxFindings = 25): string {
+/** Compact, LLM-oriented report. Highest severity first. Without `maxFindings` it also stays within a character budget. */
+export function formatReport(r: AuditReport, maxFindings?: number): string {
   const counts = { critical: 0, high: 0, medium: 0, low: 0 } as Record<Severity, number>;
   for (const f of r.findings) counts[f.severity]++;
   const verdict = counts.critical + counts.high > 0 ? 'BLOCK DEPLOY' : r.findings.length > 0 ? 'REVIEW' : 'PASS';
@@ -26,15 +27,15 @@ export function formatReport(r: AuditReport, maxFindings = 25): string {
   let used = header.length;
   let shown = 0;
   for (const f of r.findings) {
-    if (shown >= maxFindings) break;
+    if (shown >= (maxFindings ?? DEFAULT_FINDINGS)) break;
     const l = line(f);
-    if (used + l.length + 1 > CHAR_BUDGET) break;
+    if (maxFindings === undefined && used + l.length + 1 > CHAR_BUDGET) break;
     out.push(l);
     used += l.length + 1;
     shown++;
   }
   const rest = r.findings.length - shown;
-  if (rest > 0) out.push(`- ...${rest} more (fix the above, then re-run, or raise minSeverity).`);
+  if (rest > 0) out.push(`- ...${rest} more (fix the above, then re-run, or raise maxFindings or minSeverity).`);
   out.push('Suppress a reviewed false positive with `// safeship-ignore <rule-id>` (or `#` in Python/SQL `--`).');
   return `${header}\n${out.join('\n')}`;
 }
