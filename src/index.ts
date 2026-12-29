@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
@@ -6,7 +7,7 @@ import { runAudit } from './audit.js';
 import { formatReport } from './formatter.js';
 import { ALL_RULES } from './rules/index.js';
 
-const VERSION = '1.0.0';
+const VERSION: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const severity = z.enum(['critical', 'high', 'medium', 'low']);
 
 function createServer(): McpServer {

@@ -1,7 +1,7 @@
 // Fixture + false-positive tests. Run after `npm run build`: node --test tests/run-tests.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -449,4 +449,13 @@ test('public views need security_invoker', async () => {
   assert.deepEqual(await views({ '1.sql': 'create view v as select 1;\n', '2.sql': 'alter view v set (security_invoker = true);\n' }), []);
   assert.deepEqual(await views({ '1.sql': 'create view v as select 1;\n', '2.sql': 'alter view v set (security_invoker = false);\n' }), ['1.sql:1']);
   assert.deepEqual(await views({ '1.sql': 'create view v as select 1;\n', '2.sql': 'drop view if exists v;\n' }), []);
+});
+
+test('the server tells the version of the package', () => {
+  const root = join(import.meta.dirname, '..');
+  const params = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } };
+  const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params }) + '\n';
+  const out = execFileSync(process.execPath, [join(root, 'dist/index.js')], { input, encoding: 'utf8', timeout: 10_000, stdio: ['pipe', 'pipe', 'ignore'] });
+  const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  assert.equal(JSON.parse(out.split('\n')[0]!).result.serverInfo.version, version);
 });
