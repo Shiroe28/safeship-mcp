@@ -136,3 +136,14 @@ test('a permissive write policy is found after a read policy', async () => {
   ].join('\n') });
   assert.deepEqual(found(r, 'supabase/permissive-policy'), ['a.sql:2']);
 });
+
+test('RLS on a table in another schema does not count', async () => {
+  const r = await audit({ 'a.sql': [
+    'create table private.users (id int);',
+    'alter table private.users enable row level security;',
+    'create table public.users (id int);',
+    'create table notes (id int);',
+    'alter table public.notes enable row level security;',
+  ].join('\n') });
+  assert.deepEqual(found(r, 'supabase/rls-missing'), ['a.sql:3']);
+});
