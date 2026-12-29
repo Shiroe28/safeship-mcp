@@ -1,5 +1,5 @@
 import { lineAt, type Finding, type Rule, type SourceFile } from '../types.js';
-import { entropy, isCode, isConfig, isEnvFile, isEnvTemplate, isPython, isTestPath, parseEnv, PLACEHOLDER, stripComments } from './util.js';
+import { entropy, isCode, isComponent, isConfig, isEnvFile, isEnvTemplate, isPython, isTestPath, parseEnv, PLACEHOLDER, stripComments } from './util.js';
 
 const PROVIDER_KEYS: { name: string; re: RegExp }[] = [
   { name: 'AWS access key id', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
@@ -47,7 +47,7 @@ const hardcodedKey: Rule = {
     const out: Finding[] = [];
     for (const file of ctx.files) {
       if (isConfig(file.path)) { out.push(...scanProviderKeys(file, file.content)); continue; }
-      if (!isCode(file.path) && !isPython(file.path)) continue;
+      if (!isCode(file.path) && !isComponent(file.path) && !isPython(file.path)) continue;
       const text = stripComments(file.content, isPython(file.path) ? 'py' : 'js');
       const provider = scanProviderKeys(file, text);
       out.push(...provider);
@@ -76,8 +76,8 @@ const publicEnvSecret: Rule = {
     const out: Finding[] = [];
     const seen = new Set<string>();
     for (const file of ctx.files) {
-      if (!isEnvFile(file.path) && !isCode(file.path)) continue;
-      const text = isCode(file.path) ? stripComments(file.content, 'js') : file.content.replace(/^\s*#.*$/gm, '');
+      if (!isEnvFile(file.path) && !isCode(file.path) && !isComponent(file.path)) continue;
+      const text = isEnvFile(file.path) ? file.content.replace(/^\s*#.*$/gm, '') : stripComments(file.content, 'js');
       for (const m of text.matchAll(PUBLIC_PREFIX)) {
         const name = m[1]! + m[2]!;
         if (!SENSITIVE_NAME.test(m[2]!) || /ANON|PUBLISHABLE|PUBLIC_KEY$/.test(m[2]!)) continue;

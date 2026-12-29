@@ -317,3 +317,13 @@ test('provider keys are found in JSON and YAML', async () => {
   });
   assert.deepEqual(found(r, 'secrets/hardcoded-key').sort(), ['b.yml:2', 'config/a.json:2', 'd.json:1']);
 });
+
+test('secrets are found in Vue, Svelte and Astro components', async () => {
+  const r = await audit({
+    'a.vue': `<template><p>Don't</p></template>\n<script setup>\nconst apiSecret = "${SECRET}";\n</script>\n`,
+    'b.svelte': '<script>\n  const key = import.meta.env.VITE_STRIPE_SECRET;\n</script>\n',
+    'c.astro': `---\n// const apiSecret = "${SECRET}";\nconst title = "Hello";\n---\n<h1>{title}</h1>\n`,
+  });
+  assert.deepEqual(r.findings.map(f => `${f.ruleId} ${f.file}:${f.line}`), ['secrets/public-env-secret b.svelte:2', 'secrets/hardcoded-key a.vue:3']);
+  assert.deepEqual(r.unread, []);
+});
