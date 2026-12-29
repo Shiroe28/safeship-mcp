@@ -211,3 +211,13 @@ test('server actions exported in a list are checked', async () => {
   });
   assert.deepEqual(found(r, 'nextjs/unauthenticated-server-action'), ['a.ts:2', 'b.ts:2']);
 });
+
+test('proxy.ts counts as middleware, but only next to the app folder', async () => {
+  const route = { 'src/app/api/x/route.ts': 'export async function POST() { return save(); }\n' };
+  const proxy = 'export function proxy(request) { return auth(request); }\n';
+  const severity = async (files: Record<string, string>) =>
+    (await audit({ ...route, ...files })).findings.find(f => f.ruleId === 'nextjs/unauthenticated-route')?.severity;
+  assert.equal(await severity({}), 'high');
+  assert.equal(await severity({ 'src/proxy.ts': proxy }), 'medium');
+  assert.equal(await severity({ 'src/lib/proxy.ts': proxy }), 'high');
+});

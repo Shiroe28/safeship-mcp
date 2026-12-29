@@ -122,18 +122,27 @@ const clientSecretEnv: Rule = {
   },
 };
 
+/** Next.js 16 calls middleware `proxy`. Any file can have that name, so it must be next to the app or pages folder. */
+function isMiddleware(ctx: ScanContext, path: string): boolean {
+  if (/(^|\/)middleware\.[jt]s$/.test(path)) return true;
+  const dir = /^(.*\/)?proxy\.[jt]s$/.exec(path);
+  if (!dir) return false;
+  const at = dir[1] ?? '';
+  return ctx.files.some(f => f.path.startsWith(`${at}app/`) || f.path.startsWith(`${at}pages/`));
+}
+
 const unauthenticatedRoute: Rule = {
   id: 'nextjs/unauthenticated-route',
   severity: 'high',
   description: 'App Router route.ts handlers for POST/PUT/PATCH/DELETE with no visible auth or signature check.',
   run(ctx) {
     const out: Finding[] = [];
-    const middlewareAuth = ctx.files.some(f => /(^|\/)(src\/)?middleware\.[jt]s$/.test(f.path) && /\b(auth|getToken|getSession|clerkMiddleware|withAuth|updateSession|getUser)\b/.test(f.content));
+    const middlewareAuth = ctx.files.find(f => isMiddleware(ctx, f.path) && /\b(auth|getToken|getSession|clerkMiddleware|withAuth|updateSession|getUser)\b/.test(f.content))?.path;
     forEachFile(ctx, (file, ast) => {
       if (!ROUTE_FILE.test(file.path)) return;
       const report = (method: string, node: t.Node) => out.push({
         ruleId: 'nextjs/unauthenticated-route', severity: middlewareAuth ? 'medium' : 'high', file: file.path, line: lineOf(node),
-        message: `${method} handler performs no auth, session or signature check${middlewareAuth ? ' (middleware.ts may cover it; verify the matcher)' : ''}; anyone can call it.`,
+        message: `${method} handler performs no auth, session or signature check${middlewareAuth ? ` (${middlewareAuth} may cover it; verify the matcher)` : ''}; anyone can call it.`,
         fix: 'Check the session first (e.g. const user = await auth(); if (!user) return new Response(null, { status: 401 })), or verify the webhook signature.',
       });
       traverse(ast, {
