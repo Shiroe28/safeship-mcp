@@ -266,9 +266,19 @@ test('the report names files that are too large to scan', async () => {
 
 test('maxFindings lists as many findings as asked for', () => {
   const finding = (i: number) => ({ ruleId: 'x/y', severity: 'high' as const, file: `f${i}.ts`, line: 1, message: 'm'.repeat(120), fix: 'f'.repeat(80) });
-  const r = { root: '', filesScanned: 1, findings: Array.from({ length: 100 }, (_, i) => finding(i)), suppressed: 0, tooLarge: [], durationMs: 1 };
+  const r = { root: '', filesScanned: 1, findings: Array.from({ length: 100 }, (_, i) => finding(i)), suppressed: 0, tooLarge: [], failedRules: [], durationMs: 1 };
   const shown = (max?: number) => formatReport(r, max).match(/^- \[/gm)!.length;
   assert.equal(shown(100), 100);
   assert.equal(shown(5), 5);
   assert.ok(shown() < 25, 'the default stays compact');
+});
+
+test('an audit with a crashed rule does not pass', async () => {
+  const crash = { id: 'x/crash', severity: 'high' as const, description: '', run() { throw new Error('boom'); } };
+  const fine = { ...crash, id: 'x/fine', run: () => [] };
+  const dir = stage('clean', '.env\n');
+  const text = formatReport(await runAudit(dir, { rules: [crash, fine] }));
+  assert.match(text, /^safeship audit: REVIEW$/m);
+  assert.match(text, /^Not checked, because the rule crashed: x\/crash$/m);
+  assert.match(formatReport(await runAudit(dir, { rules: [fine] })), /^safeship audit: PASS$/m);
 });

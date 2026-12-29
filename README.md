@@ -81,7 +81,7 @@ safeship audit: BLOCK DEPLOY
 - [HIGH] app/api/posts/route.ts:7 nextjs/unauthenticated-route: POST handler has no auth check. Fix: verify the session before handling the request.
 ```
 
-The verdict is `BLOCK DEPLOY` when any critical or high finding exists, `REVIEW` when only medium or low findings exist, and `PASS` otherwise.
+The verdict is `BLOCK DEPLOY` when any critical or high finding exists, `REVIEW` when only medium or low findings exist or a rule could not run, and `PASS` otherwise.
 
 ## Rules
 
