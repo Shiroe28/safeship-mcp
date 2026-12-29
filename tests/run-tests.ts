@@ -1,9 +1,9 @@
 // Fixture + false-positive tests. Run after `npm run build`: node --test tests/run-tests.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { runAudit } from '../dist/audit.js';
 import { formatReport } from '../dist/formatter.js';
@@ -25,6 +25,20 @@ function stage(name: string, gitignore: string | null, extra: Record<string, str
   execFileSync('git', ['-c', 'core.autocrlf=false', 'add', '-A'], { cwd: dir, stdio: 'ignore' });
   return dir;
 }
+
+/** Audits a throwaway project made of these files. */
+async function audit(files: Record<string, string>) {
+  const dir = mkdtempSync(join(tmpdir(), 'safeship-inline-'));
+  temps.push(dir);
+  for (const [p, c] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, p)), { recursive: true });
+    writeFileSync(join(dir, p), c);
+  }
+  return runAudit(dir);
+}
+
+/** The lines a rule reported, as `file:line`. */
+const found = (r: { findings: Finding[] }, ruleId: string) => r.findings.filter(f => f.ruleId === ruleId).map(f => `${f.file}:${f.line}`);
 
 const has = (fs: Finding[], ruleId: string, file: string) => fs.some(f => f.ruleId === ruleId && f.file === file);
 
@@ -111,4 +125,14 @@ test('Next.js AST rules: precise lines, only mutating handlers flagged', async (
 test('Next.js rules tolerate unparseable files', async () => {
   const dir = stage('clean', '.env\n', { 'broken.tsx': '"use client"\nexport default function ( {{{ process.env.SECRET_TOKEN' });
   await assert.doesNotReject(runAudit(dir));
+});
+
+test('a permissive write policy is found after a read policy', async () => {
+  const r = await audit({ 'a.sql': [
+    'create policy mine on notes for select using (auth.uid() = owner);',
+    'create policy anyone on notes for insert with check (true);',
+    'create policy own on notes for update using (auth.uid() = owner);',
+    'create policy readable on notes for select using (true);',
+  ].join('\n') });
+  assert.deepEqual(found(r, 'supabase/permissive-policy'), ['a.sql:2']);
 });
