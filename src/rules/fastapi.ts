@@ -47,6 +47,13 @@ const shellTrue: Rule = {
           });
         }
       }
+      for (const m of text.matchAll(/(?<!\bdef\s+)\bcreate_subprocess_shell\s*\(/g)) {
+        out.push({
+          ruleId: 'python/shell-injection', severity: 'high', file: f.path, line: lineAt(text, m.index),
+          message: 'create_subprocess_shell runs the command through the shell.',
+          fix: 'Use asyncio.create_subprocess_exec(program, *args) with separate arguments.',
+        });
+      }
       for (const m of text.matchAll(/\bos\.(?:system|popen)\s*\(/g)) {
         out.push({
           ruleId: 'python/shell-injection', severity: 'high', file: f.path, line: lineAt(text, m.index),
