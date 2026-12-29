@@ -161,6 +161,17 @@ const unauthenticatedRoute: Rule = {
   },
 };
 
+/** Names that a file exports apart from where they are made: `export { save }` or `export default save`. */
+function exportedLater(ast: t.File): Set<string> {
+  const names = new Set<string>();
+  for (const node of ast.program.body) {
+    if (node.type === 'ExportDefaultDeclaration' && node.declaration.type === 'Identifier') names.add(node.declaration.name);
+    if (node.type !== 'ExportNamedDeclaration' || node.source) continue;
+    for (const spec of node.specifiers) if (spec.type === 'ExportSpecifier' && spec.local.type === 'Identifier') names.add(spec.local.name);
+  }
+  return names;
+}
+
 const unauthenticatedAction: Rule = {
   id: 'nextjs/unauthenticated-server-action',
   severity: 'high',
@@ -169,6 +180,7 @@ const unauthenticatedAction: Rule = {
     const out: Finding[] = [];
     forEachFile(ctx, (file, ast) => {
       const fileLevel = directives(ast.program).includes('use server');
+      const listed = exportedLater(ast);
       const check = (name: string, fn: NodePath<t.Function>, node: t.Node) => {
         if (!fn.node.async) return;
         const s = signals(fn);
@@ -186,10 +198,11 @@ const unauthenticatedAction: Rule = {
           let name = 'anonymous';
           if (p.isFunctionDeclaration() && p.node.id) {
             name = p.node.id.name;
-            exported = p.parentPath.isExportNamedDeclaration() || p.parentPath.isExportDefaultDeclaration();
+            exported = p.parentPath.isExportNamedDeclaration() || p.parentPath.isExportDefaultDeclaration() || (p.parentPath.isProgram() && listed.has(name));
           } else if (p.parentPath.isVariableDeclarator() && p.parentPath.node.id.type === 'Identifier') {
             name = p.parentPath.node.id.name;
-            exported = !!p.parentPath.parentPath?.parentPath?.isExportNamedDeclaration();
+            const around = p.parentPath.parentPath?.parentPath;
+            exported = !!around?.isExportNamedDeclaration() || (!!around?.isProgram() && listed.has(name));
           } else if (p.parentPath.isExportDefaultDeclaration()) {
             exported = true;
           }

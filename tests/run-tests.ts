@@ -203,3 +203,11 @@ test('destructured process.env is found in client components', async () => {
   const r = await audit({ 'a.tsx': `"use client";\n${read}`, 'b.ts': read });
   assert.deepEqual(found(r, 'nextjs/client-secret-env'), ['a.tsx:3', 'a.tsx:4']);
 });
+
+test('server actions exported in a list are checked', async () => {
+  const r = await audit({
+    'a.ts': '"use server";\nconst save = async () => { await db.insert(x); };\nasync function helper() { await db.insert(x); }\nexport { save as store };\n',
+    'b.ts': '"use server";\nasync function save() { await db.insert(x); }\nexport default save;\n',
+  });
+  assert.deepEqual(found(r, 'nextjs/unauthenticated-server-action'), ['a.ts:2', 'b.ts:2']);
+});
