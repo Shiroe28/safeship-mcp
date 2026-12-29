@@ -27,12 +27,15 @@ export function entropy(s: string): number {
 
 export const PLACEHOLDER = /^(x+|\*+|\.+|<.*>|\$\{.*\}|your[_-]?.*|changeme|change[_-]me|example.*|placeholder.*|todo|test|dummy|fake.*|replace[_-]?me|xxx.*)$/i;
 
+/** Strings come first, so a comment sign inside one (`"src/*.ts"`) starts nothing. */
+const JS_TOKENS = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\*[\s\S]*?\*\/|(?<![:\\])\/\/[^\n]*/g;
+
 /** Blanks out comments and leaves offsets intact, so regexes do not match commented-out code. */
 export function stripComments(content: string, lang: 'js' | 'py' | 'sql'): string {
   const blank = (s: string) => s.replace(/[^\n]/g, ' ');
   if (lang === 'py') return content.replace(/(^|[^'"\w])#[^\n]*/g, (m, pre: string) => pre + blank(m.slice(pre.length)));
   if (lang === 'sql') return content.replace(/--[^\n]*/g, blank).replace(/\/\*[\s\S]*?\*\//g, blank);
-  return content.replace(/\/\*[\s\S]*?\*\//g, blank).replace(/(^|[^:'"`\\])\/\/[^\n]*/g, (m, pre: string) => pre + blank(m.slice(pre.length)));
+  return content.replace(JS_TOKENS, m => (/^\/[/*]/.test(m) ? blank(m) : m));
 }
 
 /** Returns the text of a balanced (...) group starting at `open` (index of '('). */

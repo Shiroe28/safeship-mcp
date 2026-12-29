@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { runAudit } from '../dist/audit.js';
 import { formatReport } from '../dist/formatter.js';
 import { parseIgnoreFile } from '../dist/scanner.js';
+import { stripComments } from '../dist/rules/util.js';
 
 type Finding = { ruleId: string; severity: string; file: string; line: number };
 
@@ -146,4 +147,18 @@ test('RLS on a table in another schema does not count', async () => {
     'alter table public.notes enable row level security;',
   ].join('\n') });
   assert.deepEqual(found(r, 'supabase/rls-missing'), ['a.sql:3']);
+});
+
+const SECRET = 'aB3dE5fG7hJ9kL1mN3pQ5rS7';
+
+test('a comment sign inside a JavaScript string hides nothing', async () => {
+  const r = await audit({ 'a.ts': `const glob = "src/*.ts";\nconst apiSecret = "${SECRET}";\nconst other = "x*/y";\n` });
+  assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.ts:2']);
+});
+
+test('JavaScript comments are blanked and strings are kept', () => {
+  assert.equal(stripComments('a /* b */ c // d', 'js'), 'a' + ' '.repeat(9) + 'c' + ' '.repeat(5));
+  assert.equal(stripComments('"// a" + \'/* b */\' + `// c`', 'js'), '"// a" + \'/* b */\' + `// c`');
+  assert.equal(stripComments('<a>https://example.com</a>', 'js'), '<a>https://example.com</a>');
+  assert.equal(stripComments('/* a\nb */', 'js'), '    \n    ');
 });
