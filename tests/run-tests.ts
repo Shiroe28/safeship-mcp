@@ -179,3 +179,14 @@ test('asyncio shell commands are found', async () => {
   const r = await audit({ 'a.py': 'await asyncio.create_subprocess_shell(cmd)\nawait asyncio.create_subprocess_exec("ls", path)\n' });
   assert.deepEqual(found(r, 'python/shell-injection'), ['a.py:1']);
 });
+
+test('subprocess is recognized under imported names', async () => {
+  const bad = (name: string) => `${name}(cmd, shell=True)\n`;
+  const r = await audit({
+    'a.py': 'from subprocess import run, Popen as P\n' + bad('run') + bad('P') + bad('model.run'),
+    'b.py': 'import subprocess as sp\n' + bad('sp.call'),
+    'c.py': 'from subprocess import (\n  check_output,\n)\n' + bad('check_output'),
+    'd.py': bad('run'),
+  });
+  assert.deepEqual(found(r, 'python/shell-injection'), ['a.py:2', 'a.py:3', 'b.py:2', 'c.py:4']);
+});

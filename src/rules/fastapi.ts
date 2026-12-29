@@ -28,6 +28,22 @@ const corsWildcard: Rule = {
   },
 };
 
+const SUBPROCESS = 'run|call|check_call|check_output|Popen';
+
+/** Matches calls to subprocess, also under the names a file imports it by. */
+function subprocessCalls(text: string): RegExp {
+  const modules = ['subprocess', ...[...text.matchAll(/\bimport\s+subprocess\s+as\s+(\w+)/g)].map(m => m[1]!)];
+  const names: string[] = [];
+  for (const m of text.matchAll(/\bfrom\s+subprocess\s+import\s+(?:\(([^)]*)\)|([^\n;]+))/g)) {
+    for (const part of (m[1] ?? m[2]!).split(',')) {
+      const [, name, alias] = /^\s*(\w+)(?:\s+as\s+(\w+))?\s*$/.exec(part) ?? [];
+      if (name && new RegExp(`^(?:${SUBPROCESS})$`).test(name)) names.push(alias ?? name);
+    }
+  }
+  const direct = names.length ? `|(?<![\\w.])(?:${names.join('|')})` : '';
+  return new RegExp(`(?:\\b(?:${modules.join('|')})\\.(?:${SUBPROCESS})${direct})\\s*\\(`, 'g');
+}
+
 const shellTrue: Rule = {
   id: 'python/shell-injection',
   severity: 'high',
@@ -37,7 +53,7 @@ const shellTrue: Rule = {
     for (const f of ctx.files) {
       if (!isPython(f.path)) continue;
       const text = stripComments(f.content, 'py');
-      for (const m of text.matchAll(/\bsubprocess\.(?:run|call|check_call|check_output|Popen)\s*\(/g)) {
+      for (const m of text.matchAll(subprocessCalls(text))) {
         const call = balancedParens(text, m.index + m[0].length - 1);
         if (/\bshell\s*=\s*True\b/.test(call)) {
           out.push({
