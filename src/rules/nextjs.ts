@@ -37,7 +37,7 @@ function parseFile(file: SourceFile, cache: AstCache): t.File | null {
 
 const directives = (body: { directives?: t.Directive[] }) => (body.directives ?? []).map(d => d.value.value);
 
-function calleeName(callee: t.Node): string | null {
+export function calleeName(callee: t.Node): string | null {
   if (callee.type === 'Identifier') return callee.name;
   if (callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression') {
     const p = callee.property;
@@ -71,7 +71,7 @@ function wrappedByAuth(init: t.Node | null | undefined): boolean {
   return !!init && init.type === 'CallExpression' && AUTH_CALL.test(calleeName(init.callee) ?? '');
 }
 
-function forEachFile(ctx: ScanContext, cb: (file: SourceFile, ast: t.File) => void): void {
+export function forEachFile(ctx: ScanContext, cb: (file: SourceFile, ast: t.File) => void): void {
   const cache: AstCache = (ctx as ScanContext & { __ast?: AstCache }).__ast ??= new Map();
   for (const file of ctx.files) {
     if (!isCode(file.path) || isTestPath(file.path)) continue;
@@ -81,7 +81,7 @@ function forEachFile(ctx: ScanContext, cb: (file: SourceFile, ast: t.File) => vo
   }
 }
 
-const lineOf = (n: t.Node) => n.loc?.start.line ?? 0;
+export const lineOf = (n: t.Node) => n.loc?.start.line ?? 0;
 
 const isProcessEnv = (n: t.Node | null | undefined) =>
   n?.type === 'MemberExpression' && n.object.type === 'Identifier' && n.object.name === 'process' && n.property.type === 'Identifier' && n.property.name === 'env';
