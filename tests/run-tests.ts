@@ -253,3 +253,13 @@ test('a table that is dropped later needs no RLS', async () => {
   assert.deepEqual(await rls({ '1.sql': make, '2_rollback.sql': 'drop table t;\n' }), ['1.sql:1']);
   assert.deepEqual(await rls({ '1.sql': make, '2.sql': 'drop table private.t;\n' }), ['1.sql:1']);
 });
+
+test('the report names files that are too large to scan', async () => {
+  const big = '-- ' + 'x'.repeat(1_000_000);
+  const r = await audit({ 'a.sql': big, 'b.sql': 'select 1;\n' });
+  assert.equal(r.filesScanned, 1);
+  assert.match(formatReport(r), /^Not scanned, over 1 MB: a\.sql$/m);
+  const many = await audit({ '1.sql': big, '2.sql': big, '3.sql': big, '4.sql': big });
+  assert.match(formatReport(many), /1\.sql, 2\.sql, 3\.sql and 1 more$/m);
+  assert.doesNotMatch(formatReport(await audit({ 'b.sql': 'select 1;\n' })), /Not scanned/);
+});

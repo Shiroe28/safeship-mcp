@@ -49,17 +49,18 @@ export async function buildContext(rootInput: string): Promise<{ ctx: ScanContex
 
   const paths = await glob(PATTERNS, { cwd: root, dot: true, ignore: [...DEFAULT_IGNORES, ...ignore.paths], onlyFiles: true });
   const files: SourceFile[] = [];
+  const tooLarge: string[] = [];
   for (const rel of paths.sort()) {
     const absPath = join(root, rel);
     try {
-      if (statSync(absPath).size > MAX_FILE_BYTES) continue;
+      if (statSync(absPath).size > MAX_FILE_BYTES) { tooLarge.push(rel); continue; }
       const content = readFileSync(absPath, 'utf8');
       files.push({ path: rel, absPath, content, lines: content.split(/\r?\n/) });
     } catch {
       // Unreadable file: skip silently.
     }
   }
-  return { ctx: { root, files, gitTracked: gitTrackedFiles(root) }, ignore };
+  return { ctx: { root, files, gitTracked: gitTrackedFiles(root), tooLarge }, ignore };
 }
 
 const INLINE = /safeship-ignore(?!-file)(?:[ \t:]+([\w\-/, \t]+))?/;

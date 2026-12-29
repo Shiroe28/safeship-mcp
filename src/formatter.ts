@@ -18,6 +18,7 @@ export function formatReport(r: AuditReport, maxFindings = 25): string {
     `safeship audit: ${verdict}`,
     `${r.filesScanned} files, ${r.durationMs}ms | critical ${counts.critical}, high ${counts.high}, medium ${counts.medium}, low ${counts.low}` +
       (r.suppressed ? ` | ${r.suppressed} suppressed` : ''),
+    ...(r.tooLarge.length ? [`Not scanned, over 1 MB: ${r.tooLarge.slice(0, 3).join(', ')}${r.tooLarge.length > 3 ? ` and ${r.tooLarge.length - 3} more` : ''}`] : []),
   ].join('\n');
   if (r.findings.length === 0) return `${header}\nNo issues found.`;
 

@@ -102,7 +102,7 @@ The verdict is `BLOCK DEPLOY` when any critical or high finding exists, `REVIEW`
 | `python/shell-injection` | High | `shell=True`, `os.system`, `os.popen`, `create_subprocess_shell` |
 | `python/eval-exec` | High | `eval()` / `exec()` on non-literal input |
 
-Scanned: `.ts .tsx .mts .cts .js .jsx .mjs .cjs .py .sql` and `.env*` files. Skipped: `node_modules`, `.next`, `.git`, `dist`, `build`, `.venv`, `venv`, `__pycache__`, `.turbo`, `coverage`, `out`.
+Scanned: `.ts .tsx .mts .cts .js .jsx .mjs .cjs .py .sql` and `.env*` files. Skipped: `node_modules`, `.next`, `.git`, `dist`, `build`, `.venv`, `venv`, `__pycache__`, `.turbo`, `coverage`, `out`. Files over 1 MB are not scanned either, and the report names them.
 
 ## Suppressing findings
 
