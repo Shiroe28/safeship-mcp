@@ -92,7 +92,7 @@ The verdict is `BLOCK DEPLOY` when any critical or high finding exists, `REVIEW`
 | `secrets/env-tracked` | Critical | `.env` files committed to git |
 | `secrets/env-example-drift` | Low / High | Keys missing from `.env.example`; real values inside it |
 | `nextjs/client-secret-env` | Critical / Medium | `"use client"` files reading non-public `process.env` variables |
-| `nextjs/unauthenticated-route` | High | `route.ts` POST/PUT/PATCH/DELETE handlers without an auth or signature check |
+| `nextjs/unauthenticated-route` | High | `route.ts` POST/PUT/PATCH/DELETE handlers, and `pages/api` handlers that write data, without an auth or signature check |
 | `nextjs/unauthenticated-server-action` | High / Medium | `"use server"` actions without an auth check |
 | `nextjs/dangerous-html` | High | `dangerouslySetInnerHTML` with unsanitized dynamic content |
 | `javascript/eval` | High | `eval()` / `new Function()` on text that is not fixed |
