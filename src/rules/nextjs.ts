@@ -82,6 +82,9 @@ function forEachFile(ctx: ScanContext, cb: (file: SourceFile, ast: t.File) => vo
 
 const lineOf = (n: t.Node) => n.loc?.start.line ?? 0;
 
+const isProcessEnv = (n: t.Node | null | undefined) =>
+  n?.type === 'MemberExpression' && n.object.type === 'Identifier' && n.object.name === 'process' && n.property.type === 'Identifier' && n.property.name === 'env';
+
 const clientSecretEnv: Rule = {
   id: 'nextjs/client-secret-env',
   severity: 'critical',
@@ -90,23 +93,28 @@ const clientSecretEnv: Rule = {
     const out: Finding[] = [];
     forEachFile(ctx, (file, ast) => {
       if (!directives(ast.program).includes('use client')) return;
+      const report = (key: t.Node, node: t.Node) => {
+        const name = key.type === 'Identifier' ? key.name : key.type === 'StringLiteral' ? key.value : null;
+        if (!name || name.startsWith('NEXT_PUBLIC_') || name === 'NODE_ENV') return;
+        const secret = SENSITIVE.test(name);
+        out.push({
+          ruleId: 'nextjs/client-secret-env', severity: secret ? 'critical' : 'medium', file: file.path, line: lineOf(node),
+          message: secret
+            ? `Client component reads server secret ${name}; if it is ever inlined or proxied it leaks to every visitor.`
+            : `Client component reads ${name}, which is undefined in the browser (only NEXT_PUBLIC_ vars are inlined).`,
+          fix: secret
+            ? 'Move this logic into a Server Component, route handler or server action and pass only the result to the client.'
+            : 'Read it on the server, or rename to NEXT_PUBLIC_ only if the value is safe to publish.',
+        });
+      };
       traverse(ast, {
         MemberExpression(p) {
-          const { object, property } = p.node;
-          if (object.type !== 'MemberExpression' || object.object.type !== 'Identifier' || object.object.name !== 'process') return;
-          if (object.property.type !== 'Identifier' || object.property.name !== 'env') return;
-          const name = property.type === 'Identifier' ? property.name : property.type === 'StringLiteral' ? property.value : null;
-          if (!name || name.startsWith('NEXT_PUBLIC_') || name === 'NODE_ENV') return;
-          const secret = SENSITIVE.test(name);
-          out.push({
-            ruleId: 'nextjs/client-secret-env', severity: secret ? 'critical' : 'medium', file: file.path, line: lineOf(p.node),
-            message: secret
-              ? `Client component reads server secret ${name}; if it is ever inlined or proxied it leaks to every visitor.`
-              : `Client component reads ${name}, which is undefined in the browser (only NEXT_PUBLIC_ vars are inlined).`,
-            fix: secret
-              ? 'Move this logic into a Server Component, route handler or server action and pass only the result to the client.'
-              : 'Read it on the server, or rename to NEXT_PUBLIC_ only if the value is safe to publish.',
-          });
+          if (isProcessEnv(p.node.object)) report(p.node.property, p.node);
+        },
+        // const { STRIPE_SECRET } = process.env
+        VariableDeclarator(p) {
+          if (p.node.id.type !== 'ObjectPattern' || !isProcessEnv(p.node.init)) return;
+          for (const prop of p.node.id.properties) if (prop.type === 'ObjectProperty' && !prop.computed) report(prop.key, prop);
         },
       });
     });
