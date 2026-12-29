@@ -387,3 +387,13 @@ test('eval and new Function are found in JavaScript', async () => {
   ].join('\n'), 'b.ts': 'function eval2(x) {}\neval2(input);\n' });
   assert.deepEqual(found(r, 'javascript/eval'), ['a.ts:1', 'a.ts:2']);
 });
+
+test('shell commands with pasted values are found in JavaScript', async () => {
+  const r = await audit({
+    'a.ts': 'import { exec, execSync as run, execFile } from "node:child_process";\nexec(`ls ${dir}`);\nrun("ls " + dir);\nrun("ls " + "-l");\nexec("ls");\nexecFile("ls", [`${dir}`]);\n',
+    'b.js': 'const cp = require("child_process");\nconst { exec } = require("child_process");\ncp.exec(`ls ${dir}`);\nexec("ls " + dir + " -l");\n',
+    'c.ts': 'import { exec } from "child_process";\nimport { promisify } from "util";\nconst run = promisify(exec);\nawait run(`ls ${dir}`);\n',
+    'd.ts': 'pattern.exec(`${text}`);\ndb.exec(`select ${x}`);\nexec(`ls ${dir}`);\n',
+  });
+  assert.deepEqual(found(r, 'javascript/shell-injection'), ['a.ts:2', 'a.ts:3', 'b.js:3', 'b.js:4', 'c.ts:4']);
+});
