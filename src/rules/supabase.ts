@@ -17,7 +17,7 @@ const isExposedSchema = (schema: string) => schema === '' || schema === 'public'
 
 interface Statement { table: string; path: string; index: number }
 
-/** Whether `a` surely runs after `b` on the same table: later in one file, or in a later numbered migration next to it. */
+/** Whether `a` surely runs after `b` on the same table, view or function: later in one file, or in a later numbered migration next to it. */
 function runsAfter(a: Statement, b: Statement): boolean {
   if (a.table !== b.table) return false;
   if (a.path === b.path) return a.index > b.index;
@@ -96,6 +96,33 @@ const permissivePolicy: Rule = {
   },
 };
 
+const CREATE_FUNCTION = new RegExp(String.raw`\bcreate\s+(?:or\s+replace\s+)?function\s+${TABLE_NAME}[^;]*`, 'gi');
+const DROP_FUNCTION = new RegExp(String.raw`\bdrop\s+function\s+(?:if\s+exists\s+)?${TABLE_NAME}`, 'gi');
+const ALTER_FUNCTION = new RegExp(String.raw`\balter\s+function\s+${TABLE_NAME}[^;]*?\bset\s+search_path\b`, 'gi');
+
+/** Blanks out $$ bodies $$, so a semicolon inside one does not end the statement. */
+const withoutBodies = (sql: string) => sql.replace(/(\$\w*\$)[\s\S]*?\1/g, s => s.replace(/[^\n]/g, ' '));
+
+const definerSearchPath: Rule = {
+  id: 'supabase/definer-search-path',
+  severity: 'medium',
+  description: 'SECURITY DEFINER functions without a fixed search_path.',
+  run(ctx) {
+    const sql = ctx.files.filter(f => f.path.endsWith('.sql')).map(f => ({ f, text: withoutBodies(stripComments(f.content, 'sql')) }));
+    const all = sql.flatMap(({ f, text }) => [
+      ...[...text.matchAll(CREATE_FUNCTION)].map(m => ({ m, safe: !/\bsecurity\s+definer\b/i.test(m[0]) || /\bset\s+search_path\b/i.test(m[0]) })),
+      ...[...text.matchAll(DROP_FUNCTION), ...text.matchAll(ALTER_FUNCTION)].map(m => ({ m, safe: true })),
+    ].map(({ m, safe }) => ({ f, text, m, safe, table: tableKey(m), path: f.path, index: m.index })));
+    return all
+      .filter(here => !here.safe && !all.some(later => later.safe && runsAfter(later, here)))
+      .map(({ f, text, m }): Finding => ({
+        ruleId: 'supabase/definer-search-path', severity: 'medium', file: f.path, line: lineAt(text, m.index),
+        message: `Function "${norm(m[2])}" runs with the rights of its owner, and the caller can choose which tables its names mean.`,
+        fix: "Add set search_path = '' to the function, and write full names such as public.users inside it.",
+      }));
+  },
+};
+
 const CLIENT_PATH = /(^|\/)(components|hooks|public|client|frontend|web\/src|src\/app\/.*\/page\.[jt]sx?$|app\/.*\/page\.[jt]sx?$|pages\/(?!api\/))/;
 
 const serviceRoleClient: Rule = {
@@ -124,4 +151,4 @@ const serviceRoleClient: Rule = {
   },
 };
 
-export const supabaseRules: Rule[] = [rlsMissing, permissivePolicy, serviceRoleClient];
+export const supabaseRules: Rule[] = [rlsMissing, permissivePolicy, definerSearchPath, serviceRoleClient];

@@ -426,3 +426,15 @@ test('pages/api handlers that write without a check are found', async () => {
   });
   assert.deepEqual(found(r, 'nextjs/unauthenticated-route'), ['pages/api/a.ts:1', 'src/pages/api/b.js:2']);
 });
+
+test('security definer functions need a fixed search_path', async () => {
+  const make = (more: string) => `create or replace function f(a int) returns void language sql ${more} as $$ select 1; select 2; $$;\n`;
+  const definer = async (files: Record<string, string>) => found(await audit(files), 'supabase/definer-search-path');
+  assert.deepEqual(await definer({ 'a.sql': 'select 1;\n' + make('security definer') }), ['a.sql:2']);
+  assert.deepEqual(await definer({ 'a.sql': make("security definer set search_path = ''") }), []);
+  assert.deepEqual(await definer({ 'a.sql': make('security invoker') }), []);
+  assert.deepEqual(await definer({ 'a.sql': 'create function g() returns void language sql as $$ select 1; $$ security definer;\n' }), ['a.sql:1']);
+  assert.deepEqual(await definer({ '1.sql': make('security definer'), '2.sql': "alter function public.f(int) set search_path = '';\n" }), []);
+  assert.deepEqual(await definer({ '1.sql': make('security definer'), '2.sql': make("security definer set search_path = ''") }), []);
+  assert.deepEqual(await definer({ '1.sql': make("security definer set search_path = ''"), '2.sql': make('security definer') }), ['2.sql:1']);
+});
