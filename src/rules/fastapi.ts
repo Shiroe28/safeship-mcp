@@ -4,7 +4,7 @@ import { balancedParens, isPython, stripComments } from './util.js';
 const corsWildcard: Rule = {
   id: 'fastapi/cors-wildcard-credentials',
   severity: 'high',
-  description: 'CORSMiddleware with allow_origins=["*"] (or a match-all regex) together with allow_credentials=True.',
+  description: 'CORSMiddleware with "*" in allow_origins (or a match-all regex) together with allow_credentials=True.',
   run(ctx) {
     const out: Finding[] = [];
     for (const f of ctx.files) {
@@ -13,7 +13,7 @@ const corsWildcard: Rule = {
       for (const m of text.matchAll(/add_middleware\s*\(/g)) {
         const call = balancedParens(text, m.index + m[0].length - 1);
         if (!/\bCORSMiddleware\b/.test(call)) continue;
-        const wildcard = /allow_origins\s*=\s*\[\s*["']\*["']\s*\]/.test(call) || /allow_origin_regex\s*=\s*r?["']\.\*["']/.test(call);
+        const wildcard = /allow_origins\s*=\s*[[(][^\])]*["']\*["']/.test(call) || /allow_origin_regex\s*=\s*r?["']\.\*["']/.test(call);
         const creds = /allow_credentials\s*=\s*True\b/.test(call);
         if (wildcard && creds) {
           out.push({
