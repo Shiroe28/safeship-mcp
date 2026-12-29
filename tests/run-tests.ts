@@ -197,3 +197,9 @@ test('.mts and .cts files are scanned', async () => {
   assert.equal(r.filesScanned, 2);
   assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.mts:2', 'b.cts:2']);
 });
+
+test('destructured process.env is found in client components', async () => {
+  const read = 'const {\n  STRIPE_SECRET,\n  DATABASE_URL: url,\n  NEXT_PUBLIC_NAME,\n} = process.env;\n';
+  const r = await audit({ 'a.tsx': `"use client";\n${read}`, 'b.ts': read });
+  assert.deepEqual(found(r, 'nextjs/client-secret-env'), ['a.tsx:3', 'a.tsx:4']);
+});
