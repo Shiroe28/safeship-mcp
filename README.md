@@ -98,7 +98,7 @@ The verdict is `BLOCK DEPLOY` when any critical or high finding exists, `REVIEW`
 | `supabase/rls-missing` | Critical | Public tables without row level security, or RLS disabled |
 | `supabase/permissive-policy` | High | Write policies using `USING (true)` / `WITH CHECK (true)` |
 | `supabase/service-role-client` | Critical | `service_role` referenced in client-side code |
-| `fastapi/cors-wildcard-credentials` | High | `allow_origins=["*"]` combined with `allow_credentials=True` |
+| `fastapi/cors-wildcard-credentials` | High | `"*"` in `allow_origins` combined with `allow_credentials=True` |
 | `python/shell-injection` | High | `shell=True`, `os.system`, `os.popen` |
 | `python/eval-exec` | High | `eval()` / `exec()` on non-literal input |
 

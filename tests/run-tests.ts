@@ -168,3 +168,9 @@ test('a # inside a Python string hides nothing', async () => {
   assert.deepEqual(found(r, 'python/shell-injection'), ['a.py:1']);
   assert.equal(stripComments('x = 1# note', 'py'), 'x = 1' + ' '.repeat(6));
 });
+
+test('a CORS wildcard is found among other origins', async () => {
+  const cors = (origins: string) => `app.add_middleware(CORSMiddleware, allow_origins=${origins}, allow_credentials=True)\n`;
+  const r = await audit({ 'a.py': cors('["https://a.com", "*"]') + cors('("*",)') + cors('["https://a.com"]') + cors('["https://*.a.com"]') });
+  assert.deepEqual(found(r, 'fastapi/cors-wildcard-credentials'), ['a.py:1', 'a.py:2']);
+});
