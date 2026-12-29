@@ -7,9 +7,11 @@ import type { ScanContext, SourceFile } from './types.js';
 export const DEFAULT_IGNORES = [
   '**/node_modules/**', '**/.next/**', '**/.git/**', '**/dist/**', '**/build/**',
   '**/.venv/**', '**/venv/**', '**/__pycache__/**', '**/.turbo/**', '**/coverage/**', '**/out/**',
+  // Long, and written by a tool.
+  '**/package-lock.json', '**/pnpm-lock.yaml', '**/.cache/**',
 ];
 
-const PATTERNS = ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,py,sql}', '**/.env', '**/.env.*', '**/*.env'];
+const PATTERNS = ['**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,py,sql,json,yml,yaml}', '**/.env', '**/.env.*', '**/*.env'];
 const MAX_FILE_BYTES = 1_000_000;
 
 export interface IgnoreConfig {

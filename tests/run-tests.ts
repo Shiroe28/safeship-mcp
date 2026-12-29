@@ -304,3 +304,16 @@ test('npm, SendGrid, Hugging Face and webhook keys are found', async () => {
   const r = await audit({ 'a.ts': lines(keys), 'b.ts': lines(names) });
   assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.ts:1', 'a.ts:2', 'a.ts:3', 'a.ts:4']);
 });
+
+test('provider keys are found in JSON and YAML', async () => {
+  const stripe = 'sk' + '_live_' + SECRET, google = 'AI' + 'za' + SECRET + SECRET.slice(0, 11);
+  const r = await audit({
+    'config/a.json': `{\n  "key": "${stripe}"\n}\n`,
+    'b.yml': `env:\n  KEY: ${stripe}\n`,
+    'c.json': `{ "apiToken": "${SECRET}" }\n`,
+    'package-lock.json': `{ "key": "${stripe}" }\n`,
+    'android/google-services.json': `{ "current_key": "${google}" }\n`,
+    'd.json': `{ "current_key": "${google}" }\n`,
+  });
+  assert.deepEqual(found(r, 'secrets/hardcoded-key').sort(), ['b.yml:2', 'config/a.json:2', 'd.json:1']);
+});
