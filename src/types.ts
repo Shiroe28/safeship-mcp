@@ -26,6 +26,8 @@ export interface ScanContext {
   files: SourceFile[];
   /** Files tracked by git (relative paths), or null when the root is not inside a git work tree. */
   gitTracked: Set<string> | null;
+  /** Files that were too large to scan. */
+  tooLarge: string[];
 }
 
 export interface Rule {
@@ -40,6 +42,7 @@ export interface AuditReport {
   filesScanned: number;
   findings: Finding[];
   suppressed: number;
+  tooLarge: string[];
   durationMs: number;
 }
 
