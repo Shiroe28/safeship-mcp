@@ -376,3 +376,14 @@ test('requests without a certificate check are found', async () => {
   ].join('\n') });
   assert.deepEqual(found(r, 'python/tls-verify-off'), ['a.py:1', 'a.py:2', 'a.py:3']);
 });
+
+test('eval and new Function are found in JavaScript', async () => {
+  const r = await audit({ 'a.ts': [
+    'eval(body.code);',
+    'new Function("a", source);',
+    'eval("1 + 1");',
+    'new Function("return this");',
+    'model.eval(input);',
+  ].join('\n'), 'b.ts': 'function eval2(x) {}\neval2(input);\n' });
+  assert.deepEqual(found(r, 'javascript/eval'), ['a.ts:1', 'a.ts:2']);
+});
