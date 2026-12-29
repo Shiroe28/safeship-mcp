@@ -412,3 +412,17 @@ test('innerHTML with changing HTML is found', async () => {
   ].join('\n') });
   assert.deepEqual(found(r, 'javascript/inner-html'), ['a.ts:2', 'a.ts:3', 'a.ts:4']);
 });
+
+test('pages/api handlers that write without a check are found', async () => {
+  const write = 'await prisma.user.delete({ where: { id: req.query.id } });';
+  const r = await audit({
+    'pages/api/a.ts': `export default async function handler(req, res) {\n  ${write}\n}\n`,
+    'src/pages/api/b.js': 'const handler = async (req, res) => { await supabase.from("x").insert(req.body); };\nexport default handler;\n',
+    'pages/api/c.ts': `export default async function handler(req, res) {\n  const session = await getServerSession(req, res);\n  ${write}\n}\n`,
+    'pages/api/d.ts': 'export default async function handler(req, res) { res.json(await prisma.user.findMany()); }\n',
+    'pages/api/e.ts': `export default withAuth(async (req, res) => { ${write} });\n`,
+    'pages/api/f.ts': 'export default function handler(req, res) { res.json(createHash("sha1").update(req.body).digest()); }\n',
+    'lib/api/g.ts': `export default async function handler(req, res) { ${write} }\n`,
+  });
+  assert.deepEqual(found(r, 'nextjs/unauthenticated-route'), ['pages/api/a.ts:1', 'src/pages/api/b.js:2']);
+});
