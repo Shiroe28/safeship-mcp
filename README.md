@@ -87,7 +87,7 @@ The verdict is `BLOCK DEPLOY` when any critical or high finding exists, `REVIEW`
 
 | Rule | Severity | Detects |
 | --- | --- | --- |
-| `secrets/hardcoded-key` | Critical / High | Provider API keys, private keys, Supabase `service_role` JWTs, high-entropy secrets in source |
+| `secrets/hardcoded-key` | Critical / High | Provider API keys, private keys, Supabase secret keys and `service_role` JWTs, high-entropy secrets in source |
 | `secrets/public-env-secret` | Critical | Secrets exposed via `NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_` |
 | `secrets/env-tracked` | Critical | `.env` files committed to git |
 | `secrets/env-example-drift` | Low / High | Keys missing from `.env.example`; real values inside it |

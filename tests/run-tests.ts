@@ -289,3 +289,9 @@ test('the report names files that could not be parsed', async () => {
   assert.match(text, /^Not fully checked, could not be read or parsed: broken\.ts$/m);
   assert.match(formatReport(await audit({ 'fine.ts': 'export const a = 1;\n' })), /^safeship audit: PASS$/m);
 });
+
+test('the new Supabase secret keys are found, and publishable ones are fine', async () => {
+  const key = (kind: string) => 'sb' + `_${kind}_` + SECRET.slice(0, 22) + '_a1B2c3D4';
+  const r = await audit({ 'a.ts': `createClient(url, "${key('secret')}");\ncreateClient(url, "${key('publishable')}");\n` });
+  assert.deepEqual(found(r, 'secrets/hardcoded-key'), ['a.ts:1']);
+});

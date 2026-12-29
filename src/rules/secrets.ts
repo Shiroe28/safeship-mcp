@@ -10,6 +10,7 @@ const PROVIDER_KEYS: { name: string; re: RegExp }[] = [
   { name: 'Google API key', re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
   { name: 'OpenAI/Anthropic API key', re: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}\b/g },
   { name: 'private key block', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----/g },
+  { name: 'Supabase secret key', re: /\bsb_secret_[A-Za-z0-9_-]{20,}/g },
   { name: 'Supabase service_role JWT', re: /\beyJ[A-Za-z0-9_-]{10,}\.(?=[A-Za-z0-9_-]*?(?:InNlcnZpY2Vfcm9sZS|J2aWNlX3JvbG|zZXJ2aWNlX3JvbGU))[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g },
 ];
 
