@@ -123,6 +123,32 @@ const definerSearchPath: Rule = {
   },
 };
 
+const CREATE_VIEW = new RegExp(String.raw`\bcreate\s+(?:or\s+replace\s+)?(?:recursive\s+)?view\s+${TABLE_NAME}[^;]*?\bas\b`, 'gi');
+const DROP_VIEW = new RegExp(String.raw`\bdrop\s+view\s+(?:if\s+exists\s+)?${TABLE_NAME}`, 'gi');
+const ALTER_VIEW = new RegExp(String.raw`\balter\s+view\s+(?:if\s+exists\s+)?${TABLE_NAME}\s+set\s*\([^)]*`, 'gi');
+const INVOKER = /\bsecurity_invoker\s*(?:=\s*'?(?:true|on|1)\b|[,)]|$)/i;
+
+const viewRights: Rule = {
+  id: 'supabase/view-bypasses-rls',
+  severity: 'medium',
+  description: 'Views in the public schema without security_invoker, which skip row level security.',
+  run(ctx) {
+    const sql = ctx.files.filter(f => f.path.endsWith('.sql')).map(f => ({ f, text: withoutBodies(stripComments(f.content, 'sql')) }));
+    const all = sql.flatMap(({ f, text }) => [
+      ...[...text.matchAll(CREATE_VIEW)].map(m => ({ m, safe: INVOKER.test(m[0]) })),
+      ...[...text.matchAll(DROP_VIEW)].map(m => ({ m, safe: true })),
+      ...[...text.matchAll(ALTER_VIEW)].filter(m => INVOKER.test(m[0])).map(m => ({ m, safe: true })),
+    ].map(({ m, safe }) => ({ f, text, m, safe, table: tableKey(m), path: f.path, index: m.index })));
+    return all
+      .filter(here => !here.safe && isExposedSchema(norm(here.m[1])) && !all.some(later => later.safe && runsAfter(later, here)))
+      .map(({ f, text, m }): Finding => ({
+        ruleId: 'supabase/view-bypasses-rls', severity: 'medium', file: f.path, line: lineAt(text, m.index),
+        message: `View "${norm(m[2])}" reads with the rights of its owner, so row level security of its tables does not apply.`,
+        fix: `Create it with (security_invoker = true), or run "alter view public.${norm(m[2])} set (security_invoker = true);".`,
+      }));
+  },
+};
+
 const CLIENT_PATH = /(^|\/)(components|hooks|public|client|frontend|web\/src|src\/app\/.*\/page\.[jt]sx?$|app\/.*\/page\.[jt]sx?$|pages\/(?!api\/))/;
 
 const serviceRoleClient: Rule = {
@@ -151,4 +177,4 @@ const serviceRoleClient: Rule = {
   },
 };
 
-export const supabaseRules: Rule[] = [rlsMissing, permissivePolicy, definerSearchPath, serviceRoleClient];
+export const supabaseRules: Rule[] = [rlsMissing, permissivePolicy, definerSearchPath, viewRights, serviceRoleClient];

@@ -438,3 +438,15 @@ test('security definer functions need a fixed search_path', async () => {
   assert.deepEqual(await definer({ '1.sql': make('security definer'), '2.sql': make("security definer set search_path = ''") }), []);
   assert.deepEqual(await definer({ '1.sql': make("security definer set search_path = ''"), '2.sql': make('security definer') }), ['2.sql:1']);
 });
+
+test('public views need security_invoker', async () => {
+  const views = async (files: Record<string, string>) => found(await audit(files), 'supabase/view-bypasses-rls');
+  assert.deepEqual(await views({ 'a.sql': 'create view v as select * from users;\n' }), ['a.sql:1']);
+  assert.deepEqual(await views({ 'a.sql': 'create or replace view public.v with (security_invoker = true) as select 1;\n' }), []);
+  assert.deepEqual(await views({ 'a.sql': 'create view v with (security_invoker=on, security_barrier) as select 1;\n' }), []);
+  assert.deepEqual(await views({ 'a.sql': 'create view v with (security_invoker = false) as select 1;\n' }), ['a.sql:1']);
+  assert.deepEqual(await views({ 'a.sql': 'create view private.v as select 1;\ncreate temp view t as select 1;\n' }), []);
+  assert.deepEqual(await views({ '1.sql': 'create view v as select 1;\n', '2.sql': 'alter view v set (security_invoker = true);\n' }), []);
+  assert.deepEqual(await views({ '1.sql': 'create view v as select 1;\n', '2.sql': 'alter view v set (security_invoker = false);\n' }), ['1.sql:1']);
+  assert.deepEqual(await views({ '1.sql': 'create view v as select 1;\n', '2.sql': 'drop view if exists v;\n' }), []);
+});
