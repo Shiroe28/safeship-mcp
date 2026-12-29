@@ -43,6 +43,8 @@ export interface AuditReport {
   findings: Finding[];
   suppressed: number;
   tooLarge: string[];
+  /** Ids of rules that stopped with an error, so what they look for was not checked. */
+  failedRules: string[];
   durationMs: number;
 }
 
