@@ -10,6 +10,8 @@ const DISABLE_RLS = new RegExp(String.raw`\balter\s+table\s+(?:if\s+exists\s+)?(
 const PERMISSIVE_POLICY = /\bcreate\s+policy\s+("[^"]+"|\w+)\s+on\s+([\w."]+)[^;]*?(?:using|with\s+check)\s*\(\s*true\s*\)[^;]*/gi;
 
 const norm = (s: string | undefined) => (s ?? '').replace(/"/g, '').toLowerCase();
+/** Postgres puts a table without a schema in public. */
+const tableKey = (m: RegExpMatchArray) => `${norm(m[1]) || 'public'}.${norm(m[2])}`;
 const isExposedSchema = (schema: string) => schema === '' || schema === 'public';
 
 const rlsMissing: Rule = {
@@ -19,12 +21,12 @@ const rlsMissing: Rule = {
   run(ctx) {
     const sql = ctx.files.filter(f => f.path.endsWith('.sql')).map(f => ({ f, text: stripComments(f.content, 'sql') }));
     const enabled = new Set<string>();
-    for (const { text } of sql) for (const m of text.matchAll(ENABLE_RLS)) enabled.add(norm(m[2]));
+    for (const { text } of sql) for (const m of text.matchAll(ENABLE_RLS)) enabled.add(tableKey(m));
     const out: Finding[] = [];
     for (const { f, text } of sql) {
       for (const m of text.matchAll(CREATE_TABLE)) {
         const schema = norm(m[1]), table = norm(m[2]);
-        if (!isExposedSchema(schema) || enabled.has(table)) continue;
+        if (!isExposedSchema(schema) || enabled.has(tableKey(m))) continue;
         out.push({
           ruleId: 'supabase/rls-missing', severity: 'critical', file: f.path, line: lineAt(text, m.index),
           message: `Table "${table}" has no ENABLE ROW LEVEL SECURITY; the anon key can read and write every row via the REST API.`,
