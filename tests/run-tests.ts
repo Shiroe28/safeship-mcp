@@ -336,3 +336,13 @@ test('os.system is recognized under imported names', async () => {
   });
   assert.deepEqual(found(r, 'python/shell-injection'), ['a.py:2', 'a.py:3', 'b.py:2']);
 });
+
+test('unsafe YAML and pickle loading is found', async () => {
+  const r = await audit({
+    'a.py': 'import yaml\nyaml.load(data)\nyaml.load(data, Loader=yaml.SafeLoader)\nyaml.safe_load(data)\nyaml.load(data, Loader=yaml.Loader)\n',
+    'b.py': 'from pickle import loads\nloads(body)\njson.loads(body)\n',
+    'c.py': 'json.load(file)\nmodel.load(path)\n',
+  });
+  assert.deepEqual(found(r, 'python/unsafe-deserialization'), ['a.py:2', 'a.py:5', 'b.py:2']);
+  assert.equal(r.findings.find(f => f.file === 'b.py')?.severity, 'medium');
+});

@@ -104,4 +104,28 @@ const evalExec: Rule = {
   },
 };
 
-export const fastapiRules: Rule[] = [corsWildcard, shellTrue, evalExec];
+const unsafeLoad: Rule = {
+  id: 'python/unsafe-deserialization',
+  severity: 'high',
+  description: 'yaml.load without a safe loader, and pickle, which both can run code from the data.',
+  run(ctx) {
+    const out: Finding[] = [];
+    for (const f of ctx.files) {
+      if (!isPython(f.path)) continue;
+      const text = stripComments(f.content, 'py');
+      const report = (index: number, severity: Finding['severity'], message: string, fix: string) =>
+        out.push({ ruleId: 'python/unsafe-deserialization', severity, file: f.path, line: lineAt(text, index), message, fix });
+      for (const m of text.matchAll(callsTo('yaml', 'load|load_all|unsafe_load|unsafe_load_all', text))) {
+        if (/\b(?:C?SafeLoader|C?BaseLoader|C?FullLoader)\b/.test(balancedParens(text, m.index + m[0].length - 1))) continue;
+        report(m.index, 'high', 'yaml.load can create any Python object, so the file can run code.', 'Use yaml.safe_load(...).');
+      }
+      // Often a file the program wrote itself, so this does not block a deploy.
+      for (const m of text.matchAll(callsTo('(?:pickle|cPickle|cloudpickle|dill)', 'loads?', text))) {
+        report(m.index, 'medium', 'Loading a pickle runs code from the data.', 'Use json.loads for anything a user can send or change.');
+      }
+    }
+    return out;
+  },
+};
+
+export const fastapiRules: Rule[] = [corsWildcard, shellTrue, evalExec, unsafeLoad];
