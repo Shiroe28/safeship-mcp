@@ -327,3 +327,12 @@ test('secrets are found in Vue, Svelte and Astro components', async () => {
   assert.deepEqual(r.findings.map(f => `${f.ruleId} ${f.file}:${f.line}`), ['secrets/public-env-secret b.svelte:2', 'secrets/hardcoded-key a.vue:3']);
   assert.deepEqual(r.unread, []);
 });
+
+test('os.system is recognized under imported names', async () => {
+  const r = await audit({
+    'a.py': 'from os import path, system, popen as p\nsystem(cmd)\np(cmd)\nmodel.system(cmd)\n',
+    'b.py': 'import os as o\no.system(cmd)\n',
+    'c.py': 'def system(cmd):\n    pass\nsystem(cmd)\n',
+  });
+  assert.deepEqual(found(r, 'python/shell-injection'), ['a.py:2', 'a.py:3', 'b.py:2']);
+});
