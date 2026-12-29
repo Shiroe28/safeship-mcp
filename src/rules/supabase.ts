@@ -5,6 +5,7 @@ const IDENT = String.raw`(?:"[^"]+"|[\w$]+)`;
 const TABLE_NAME = String.raw`(?:(${IDENT})\s*\.\s*)?(${IDENT})`;
 const CREATE_TABLE = new RegExp(String.raw`\bcreate\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?${TABLE_NAME}`, 'gi');
 const ENABLE_RLS = new RegExp(String.raw`\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?${TABLE_NAME}\s+enable\s+row\s+level\s+security`, 'gi');
+const DROP_TABLE = new RegExp(String.raw`\bdrop\s+table\s+(?:if\s+exists\s+)?(${TABLE_NAME}(?:\s*,\s*${TABLE_NAME})*)`, 'gi');
 const DISABLE_RLS = new RegExp(String.raw`\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?${TABLE_NAME}\s+disable\s+row\s+level\s+security`, 'gi');
 // [^;] keeps a match inside one statement.
 const PERMISSIVE_POLICY = /\bcreate\s+policy\s+("[^"]+"|\w+)\s+on\s+([\w."]+)[^;]*?(?:using|with\s+check)\s*\(\s*true\s*\)[^;]*/gi;
@@ -34,19 +35,24 @@ const rlsMissing: Rule = {
   description: 'Tables created in the public schema without ENABLE ROW LEVEL SECURITY in any migration.',
   run(ctx) {
     const sql = ctx.files.filter(f => f.path.endsWith('.sql')).map(f => ({ f, text: stripComments(f.content, 'sql') }));
-    const enabled = new Set<string>();
     const enables: Statement[] = [];
     for (const { f, text } of sql) {
       for (const m of text.matchAll(ENABLE_RLS)) {
-        enabled.add(tableKey(m));
         enables.push({ table: tableKey(m), path: f.path, index: m.index });
       }
     }
+    const drops = sql.flatMap(({ f, text }) => [...text.matchAll(DROP_TABLE)].flatMap(d =>
+      [...d[1]!.matchAll(new RegExp(TABLE_NAME, 'g'))].map(m => ({ table: tableKey(m), path: f.path, index: d.index }))));
     const out: Finding[] = [];
     for (const { f, text } of sql) {
       for (const m of text.matchAll(CREATE_TABLE)) {
         const schema = norm(m[1]), table = norm(m[2]);
-        if (!isExposedSchema(schema) || enabled.has(tableKey(m))) continue;
+        if (!isExposedSchema(schema)) continue;
+        const here = { table: tableKey(m), path: f.path, index: m.index };
+        if (drops.some(d => runsAfter(d, here))) continue;
+        // RLS goes away with a table, so a new table with the same name needs it again.
+        const lost = (e: Statement) => drops.some(d => runsAfter(d, e) && runsAfter(here, d));
+        if (enables.some(e => e.table === here.table && !lost(e))) continue;
         out.push({
           ruleId: 'supabase/rls-missing', severity: 'critical', file: f.path, line: lineAt(text, m.index),
           message: `Table "${table}" has no ENABLE ROW LEVEL SECURITY; the anon key can read and write every row via the REST API.`,

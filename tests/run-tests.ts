@@ -240,3 +240,16 @@ test('RLS that is turned on again later is fine', async () => {
   assert.deepEqual(await rls({ '1.sql': off, '2.down.sql': on }), ['1.sql:1']);
   assert.deepEqual(await rls({ 'a.sql': off, 'b.sql': on }), ['a.sql:1'], 'the order of these is unknown');
 });
+
+test('a table that is dropped later needs no RLS', async () => {
+  const make = 'create table t (id int);\n';
+  const rls = async (files: Record<string, string>) => found(await audit(files), 'supabase/rls-missing');
+  assert.deepEqual(await rls({ '1.sql': make, '2.sql': 'drop table if exists other, public.t cascade;\n' }), []);
+  assert.deepEqual(await rls({ 'a.sql': 'drop table if exists t;\n' + make }), ['a.sql:2']);
+  assert.deepEqual(await rls({ '1.sql': make, '2.sql': 'drop table t;\n', '3.sql': make }), ['3.sql:1']);
+  const on = 'alter table t enable row level security;\n';
+  assert.deepEqual(await rls({ '1.sql': make, '2.sql': on, '3.sql': 'drop table t;\n', '4.sql': make }), ['4.sql:1']);
+  assert.deepEqual(await rls({ '1.sql': make + on + 'drop table t;\n' + make + on }), []);
+  assert.deepEqual(await rls({ '1.sql': make, '2_rollback.sql': 'drop table t;\n' }), ['1.sql:1']);
+  assert.deepEqual(await rls({ '1.sql': make, '2.sql': 'drop table private.t;\n' }), ['1.sql:1']);
+});
